@@ -399,10 +399,6 @@ function App() {
     }
   }, [selectedCollege, allDepartments]);
 
-  useEffect(() => {
-    setSelectedDept('전체');
-  }, [selectedCollege]);
-
   const allAreas = useMemo(() => {
     const areas = new Set(allCourses.map(c => c.area).filter(Boolean));
     return ['전체', ...Array.from(areas).sort()];
@@ -436,7 +432,7 @@ function App() {
       }
 
       // 2. 단과대학/학과 필터
-      if (selectedCollege !== '전체' && selectedDept !== '전체') {
+      if (selectedDept !== '전체') {
         const courseDepts = (course.department || '').split(',').map(d => d.trim());
         if (!courseDepts.includes(selectedDept)) return false;
       }
@@ -1234,7 +1230,10 @@ function App() {
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
                   <select
                     value={selectedCollege}
-                    onChange={(e) => handleFilterChange(setSelectedCollege, e.target.value)}
+                    onChange={(e) => {
+                      handleFilterChange(setSelectedCollege, e.target.value);
+                      handleFilterChange(setSelectedDept, '전체');
+                    }}
                     style={{ flex: 1, padding: '0.6rem', borderRadius: 'var(--radius-sm)', border: '1px solid var(--surface-border)', outline: 'none', cursor: 'pointer', fontSize: '0.85rem' }}
                   >
                     <option value="전체">모든 단과대</option>

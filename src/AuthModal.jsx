@@ -23,6 +23,8 @@ export default function AuthModal({ onAuth, collegeMapping = {} }) {
   const [college, setCollege] = useState('');
   const [department, setDepartment] = useState('');
   const [grade, setGrade] = useState('');
+  const [hasDouble, setHasDouble] = useState(false);
+  const [doubleMajor, setDoubleMajor] = useState('');
   
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -73,6 +75,10 @@ export default function AuthModal({ onAuth, collegeMapping = {} }) {
       setError('단과대, 학과, 학년을 선택해주세요.');
       return;
     }
+    if (hasDouble && (!doubleMajor || doubleMajor === department)) {
+      setError('다전공 학과를 선택해주세요.');
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -80,7 +86,7 @@ export default function AuthModal({ onAuth, collegeMapping = {} }) {
         setError(TAKEN);
         return;
       }
-      const member = { username: username.trim(), college, department, grade: Number(grade) };
+      const member = { username: username.trim(), college, department, grade: Number(grade), double_major: hasDouble ? doubleMajor : null };
       const { data, error: dbErr } = await supabase.from('app_users').insert([member]).select('id').single();
 
       if (dbErr) {
@@ -257,6 +263,26 @@ export default function AuthModal({ onAuth, collegeMapping = {} }) {
                 <option value="">학년 선택</option>
                 {['1', '2', '3', '4', '5', '6'].map(g => <option key={g} value={g}>{g}학년</option>)}
               </select>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.2rem 0.3rem', color: '#555', fontSize: '0.95rem', cursor: 'pointer' }}>
+                <input type="checkbox" checked={hasDouble} onChange={e => setHasDouble(e.target.checked)} style={{ width: '18px', height: '18px', accentColor: 'var(--primary)' }} />
+                다전공을 하고 있어요
+              </label>
+              {hasDouble && (
+                <select
+                  style={inputStyle}
+                  aria-label="다전공 학과"
+                  value={doubleMajor === department ? '' : doubleMajor}
+                  onChange={e => setDoubleMajor(e.target.value)}
+                >
+                  <option value="">다전공 학과 선택</option>
+                  {colleges.map(c => (
+                    <optgroup key={c} label={c}>
+                      {collegeMapping[c].filter(d => d !== department).map(d => <option key={d} value={d}>{d}</option>)}
+                    </optgroup>
+                  ))}
+                </select>
+              )}
               <div style={{ textAlign: 'center', color: '#888', fontSize: '0.8rem', wordBreak: 'keep-all' }}>
                 가입하면 졸업 필수 과목으로 시간표를 바로 만들어 드려요
               </div>

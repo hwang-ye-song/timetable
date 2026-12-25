@@ -4,14 +4,15 @@ import html2canvas from 'html2canvas';
 import { CalendarPlus, Moon, SlidersHorizontal, Sun, X } from 'lucide-react';
 import AuthModal, { ADMIN_USERNAMES } from './AuthModal';
 import AdminModal from './AdminModal';
+import { courseStatus } from './utils/courseStatus';
 import './index.css';
 
 const BasicTimetableModal = lazy(() => import('./BasicTimetableModal'));
 
 // 학기별 과목 표. 학기를 바꾸려면 SEMESTER만 고치면 된다
 const SEMESTERS = {
-  '2026-1': { id: '1', label: '2026년 1학기', table: 'courses_2026_1' },
-  '2026-2': { id: '2', label: '2026년 2학기', table: 'courses' },
+  '2026-1': { id: '1', term: '2026-1', label: '2026년 1학기', table: 'courses_2026_1' },
+  '2026-2': { id: '2', term: '2026-2', label: '2026년 2학기', table: 'courses' },
 };
 const SEMESTER = SEMESTERS['2026-2'];
 
@@ -59,6 +60,9 @@ const timeToRowIndex = (timeStr, baseHour = 9) => {
   const [hours, mins] = timeStr.split(':').map(Number);
   return (hours - baseHour) * 2 + (mins >= 30 ? 1 : 0);
 };
+
+// 시간표 칸은 좁아서 어느 강의실에나 붙는 말은 뺀다 (예: ERICA 융합교육관 501호 강의실 -> 융합교육관 501호)
+const shortRoom = (room) => room.replace(/ERICA |\(ERICA\)/g, '').replace(/(\d호?) 강의실(?=[,(]|$)/g, '$1');
 
 const DAYS = ['월', '화', '수', '목', '금'];
 const TIME_LABELS = Array.from({ length: 11 }, (_, i) => `${i + 9}:00`);
@@ -232,6 +236,9 @@ const readDraft = () => {
   }
 };
 
+// 여러 학과에 겹쳐 적힌 과목은 한 줄로 합친다. 시간표에는 그중 어느 번호로 저장돼 있어도 같은 과목이다
+const isSavedIn = (course, courseIds) => course.ids.some(id => courseIds?.includes(id));
+
 function App() {
   const [allCourses, setAllCourses] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -272,6 +279,7 @@ function App() {
   const [detailCourse, setDetailCourse] = useState(null); // 휴대폰에서 누른 과목
   const [showSaveChoice, setShowSaveChoice] = useState(false);
   const [toast, setToast] = useState('');
+  const [sections, setSections] = useState({}); // 수업번호별 이수제한과 학년별 자리. 담았거나 목록에 보이는 과목만 불러온다
   const linkedTimetables = useRef(new WeakSet()); // 링크로 연 시간표. 고치기 전에는 짜던 시간표를 덮어쓰지 않는다
   const [theme, setTheme] = useState(document.documentElement.dataset.theme); // 첫 값은 index.html에서 정한다
   const timetableRef = useRef(null);
@@ -350,6 +358,7 @@ function App() {
           const { data, error } = await supabase
             .from(SEMESTER.table)
             .select('*')
+            .order('id')
             .range(from, from + step - 1);
 
           if (error) throw error;
@@ -381,7 +390,7 @@ function App() {
         const processedData = allData.map((row, index) => {
           let uniqueRoom = row.room || '';
           if (uniqueRoom.includes(',')) {
-            uniqueRoom = [...new Set(uniqueRoom.split(',').map(r => r.trim()))].join(', ');
+            uniqueRoom = [...new Set(uniqueRoom.split(',').map(r => r.trim()).filter(Boolean))].join(', ');
           }
 
           let capacityTotal = 0;
@@ -393,6 +402,7 @@ function App() {
 
           return {
             id: row.id,
+            ids: [String(row.id)],
             code: row.course_code,
             name: row.name,
             professor: row.professor,
@@ -403,12 +413,12 @@ function App() {
             capacity: row.capacity || '',
             capacityTotal: isNaN(capacityTotal) ? 0 : capacityTotal,
             detail: row.detail || '',
-            pickupCount: pickupMap[row.id] ? pickupMap[row.id].size : 0,
             department: row.department || '전체',
             targetGrade: row.target_grade || '공통',
             timeStr: row.time_str,
             room: uniqueRoom,
             timeSlots: parseTimeStr(row.time_str),
+            sectionNos: [row.section_no ?? null], // 학교 수업번호. 없으면 신청 조건을 모르는 수업
             colorIndex: index % 7,
           };
         });
@@ -420,6 +430,8 @@ function App() {
           const key = `${course.name}|${course.timeStr}`;
           if (seen.has(key)) {
             const existingCourse = seen.get(key);
+            existingCourse.ids.push(...course.ids);
+            if (!existingCourse.sectionNos.includes(course.sectionNos[0])) existingCourse.sectionNos.push(course.sectionNos[0]);
             if (course.department) {
               existingCourse.department = existingCourse.department || '';
               if (!existingCourse.department.includes(course.department)) {
@@ -437,6 +449,9 @@ function App() {
             uniqueProcessed.push(course);
           }
         }
+        for (const course of uniqueProcessed) {
+          course.pickupCount = new Set(course.ids.flatMap(id => [...(pickupMap[id] || [])])).size;
+        }
 
         setAllCourses(uniqueProcessed);
 
@@ -444,8 +459,8 @@ function App() {
         const timetableId = urlParams.get('id');
         const draft = readDraft();
         if (draft && (!timetableId || timetableId === draft.savedId)) {
-          const byId = new Map(uniqueProcessed.map(c => [c.id, c]));
-          setMyTimetable(draft.courses.filter(([id]) => byId.has(id)).map(([id, colorIndex]) => ({ ...byId.get(id), colorIndex })));
+          const byId = new Map(uniqueProcessed.flatMap(c => c.ids.map(id => [id, c])));
+          setMyTimetable(draft.courses.filter(([id]) => byId.has(String(id))).map(([id, colorIndex]) => ({ ...byId.get(String(id)), colorIndex })));
           setTimetableName(draft.name);
           setCurrentId(draft.savedId);
         } else if (timetableId) {
@@ -456,7 +471,7 @@ function App() {
             .single();
 
           if (tbData && !tbError) {
-            const savedCourses = uniqueProcessed.filter(c => tbData.course_ids.includes(String(c.id)));
+            const savedCourses = uniqueProcessed.filter(c => isSavedIn(c, tbData.course_ids));
             linkedTimetables.current.add(savedCourses);
             setMyTimetable(savedCourses);
             setCurrentId(timetableId);
@@ -616,6 +631,25 @@ function App() {
     setDisplayCount(50);
   }, [filteredCourses]);
 
+  // 담았거나 목록에 보이는 과목의 신청 조건을 불러온다. 못 불러오면 신청 시기만 빠지고 나머지는 그대로 쓸 수 있다
+  useEffect(() => {
+    const shown = [...myTimetable, ...filteredCourses.slice(0, displayCount)];
+    const missing = [...new Set(shown.flatMap(c => c.sectionNos))].filter(no => no && !(no in sections));
+    if (missing.length === 0) return;
+    const loadSections = async () => {
+      const { data } = await supabase
+        .from('course_sections')
+        .select('*, rules:course_section_rules(department, major_type, grades)')
+        .eq('term', SEMESTER.term)
+        .in('section_no', missing);
+      if (!data) return;
+      const found = Object.fromEntries(data.map(section => [section.section_no, section]));
+      setSections(prev => ({ ...prev, ...Object.fromEntries(missing.map(no => [no, found[no] || null])) }));
+    };
+    const timer = setTimeout(loadSections, 200); // 검색어를 치는 동안에는 기다린다
+    return () => clearTimeout(timer);
+  }, [myTimetable, filteredCourses, displayCount, sections]);
+
   // 휴대폰에서 접혀 있는 필터 가운데 골라 둔 것의 수
   const detailFilterCount = [selectedCourseType !== '전체', selectedArea !== '전체', selectedExactSlots.length > 0].filter(Boolean).length;
 
@@ -660,7 +694,7 @@ function App() {
     if (isMobileView) setToast(`‘${course.name}’ 담았어요`);
 
     // 로컬 상태만 증가 (동일 계정의 다른 저장된 시간표에 이미 존재한다면 카운트 증가 생략)
-    const alreadyHas = savedTimetables.some(tbl => tbl.course_ids?.map(String).includes(String(course.id)));
+    const alreadyHas = savedTimetables.some(tbl => isSavedIn(course, tbl.course_ids));
     if (!alreadyHas) {
       setAllCourses(prev => prev.map(c => c.id === course.id ? { ...c, pickupCount: (c.pickupCount || 0) + 1 } : c));
     }
@@ -710,10 +744,10 @@ function App() {
     const before = new Set(myTimetable.map(c => c.id));
     const after = new Set(next.map(c => c.id));
     // 담은 인원 표시: 저장된 시간표에 이미 있는 과목은 세지 않는다
-    const isSaved = (id) => savedTimetables.some(tbl => tbl.course_ids?.map(String).includes(String(id)));
+    const isSaved = (course) => savedTimetables.some(tbl => isSavedIn(course, tbl.course_ids));
     setAllCourses(prev => prev.map(c => {
       const change = (after.has(c.id) ? 1 : 0) - (before.has(c.id) ? 1 : 0);
-      return change === 0 || isSaved(c.id) ? c : { ...c, pickupCount: Math.max((c.pickupCount || 0) + change, 0) };
+      return change === 0 || isSaved(c) ? c : { ...c, pickupCount: Math.max((c.pickupCount || 0) + change, 0) };
     }));
     setMyTimetable(next);
     setShareUrl('');
@@ -737,7 +771,7 @@ function App() {
     // 로컬 상태만 감소 (다른 저장된 시간표에 아직 해당 과목이 남아있다면 카운트 감소 생략)
     const courseToDecrement = myTimetable.find(c => c.code === courseCode);
     if (courseToDecrement) {
-      const stillHas = savedTimetables.some(tbl => tbl.course_ids?.map(String).includes(String(courseToDecrement.id)));
+      const stillHas = savedTimetables.some(tbl => isSavedIn(courseToDecrement, tbl.course_ids));
       if (!stillHas) {
         setAllCourses(prev => prev.map(c => c.id === courseToDecrement.id ? { ...c, pickupCount: Math.max((c.pickupCount || 0) - 1, 0) } : c));
       }
@@ -923,6 +957,10 @@ function App() {
         scale: 2,
         useCORS: true,
         logging: false,
+        // html2canvas는 넘친 과목명을 자르기만 하고 …을 못 그려서 글자를 직접 줄인다
+        onclone: (doc) => doc.querySelectorAll('.course-title-text').forEach(el => {
+          for (let text = el.textContent; text && el.scrollHeight > el.clientHeight + 2; text = text.slice(0, -1)) el.textContent = text.slice(0, -1) + '…';
+        }),
       });
 
       // 스크롤 위치 복구
@@ -958,13 +996,36 @@ function App() {
   };
 
   const loadSavedTimetable = (tbl, allCoursesData) => {
-    const courses = (allCoursesData || allCourses).filter(c => tbl.course_ids.includes(String(c.id)));
+    const courses = (allCoursesData || allCourses).filter(c => isSavedIn(c, tbl.course_ids));
     setMyTimetable(courses);
     setTimetableName(tbl.name || '내 시간표');
     setCurrentId(tbl.id);
     const newUrl = `${window.location.origin}?id=${tbl.id}`;
     window.history.pushState({}, '', `?id=${tbl.id}`);
     setShowSavedList(false);
+  };
+
+  const student = {
+    department: authInfo?.user?.department,
+    grade: authInfo?.user?.grade,
+    doubleMajor: authInfo?.user?.double_major,
+  };
+  const statusOf = (course) => courseStatus(course, sections, student);
+  const renderTiming = (course) => {
+    const { label } = statusOf(course);
+    return label && <span className={`course-timing${label === '불가' ? ' is-never' : ''}`}>{label}</span>;
+  };
+  // 시간표 칸의 강의실과 그 밑의 신청 시기. 자리가 모자라면 뒤에 적은 강의실이 빠지도록 거꾸로 적고, 보이는 순서는 CSS로 뒤집는다
+  const renderFoot = (course) => (
+    <div className="course-foot">
+      {renderTiming(course)}
+      <div className="room">{shortRoom(course.room) || course.professor}</div>
+    </div>
+  );
+  // PC에서 과목에 마우스를 올리면 보이는 설명
+  const hintOf = (course) => {
+    const { text, note } = statusOf(course);
+    return [text, note && `조건: ${note}`, '클릭하여 삭제'].filter(Boolean).join('\n');
   };
 
   const renderCourseBlocks = (baseHour, totalRows) => {
@@ -1007,14 +1068,14 @@ function App() {
               if (isMobileView) setDetailCourse(course);
               else removeCourse(course.code);
             }}
-            title={isMobileView ? undefined : '클릭하여 삭제'}
+            title={isMobileView ? undefined : hintOf(course)}
           >
             <div className="title" style={{ display: 'flex', alignItems: 'center', gap: '2px', flexWrap: 'wrap', color: '#ffffff' }}>
               <span className="course-title-text" style={{ fontWeight: '800' }}>{course.name}</span>
               {/pbl/i.test(course.detail) || /pbl/i.test(course.name) ? <span className="course-tag-text" style={{ fontSize: '0.6rem', fontWeight: '800', color: '#ffeb3b', textShadow: '0 1px 2px rgba(0,0,0,0.2)' }}>(PBL)</span> : null}
               {/(영어전용|영어|원어)/.test(course.detail) ? <span className="course-tag-text" style={{ fontSize: '0.6rem', fontWeight: '800', color: '#ffeb3b', textShadow: '0 1px 2px rgba(0,0,0,0.2)' }}>(영어)</span> : null}
             </div>
-            <div className="room" style={{ color: 'rgba(255,255,255,0.95)', fontWeight: '500' }}>{course.room || course.professor}</div>
+            {renderFoot(course)}
           </div>
         );
       });
@@ -1058,8 +1119,11 @@ function App() {
               animation: 'pulse 1.5s infinite'
             }}
           >
-            <div className="title" style={{ color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)', fontWeight: 'bold' }}>{previewCourse.name} (미리보기)</div>
-            <div className="room" style={{ color: '#eee', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}>{previewCourse.room || previewCourse.professor}</div>
+            <div className="title" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}>
+              <span className="course-title-text">{previewCourse.name}</span>
+              <span className="course-tag-text">(미리보기)</span>
+            </div>
+            {renderFoot(previewCourse)}
           </div>
         );
       });
@@ -1239,6 +1303,7 @@ function App() {
               {myTimetable.filter(c => !c.timeSlots || c.timeSlots.length === 0 || isSpecialCourse(c)).map(course => (
                 <div key={course.code} className="special-course-tag" style={{ padding: '6px 10px', backgroundColor: COURSE_COLORS[course.colorIndex % 7], color: '#ffffff', borderRadius: '4px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 'bold', boxShadow: '0 2px 4px rgba(0,0,0,0.1)' }}>
                   <span className="special-course-text" onClick={() => isMobileView && setDetailCourse(course)}>{course.name}</span>
+                  {renderTiming(course)}
                   <button className="special-course-remove" onClick={() => removeCourse(course.code)} style={{ background: 'rgba(0,0,0,0.2)', border: 'none', color: '#fff', width: '20px', height: '20px', borderRadius: '50%', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold' }}>✕</button>
                 </div>
               ))}
@@ -1250,6 +1315,7 @@ function App() {
   };
 
   const previewConflicts = mobilePreviewCourse ? findConflicts(mobilePreviewCourse) : [];
+  const detailStatus = detailCourse ? statusOf(detailCourse) : {};
 
   return (
     <>
@@ -1542,6 +1608,7 @@ function App() {
                   const isAdded = myTimetable.some(c => c.code === course.code);
                   const isPBL = /pbl/i.test(course.detail) || /pbl/i.test(course.name);
                   const isEng = /(영어전용|영어|원어)/.test(course.detail);
+                  const seats = statusOf(course).seats || (course.capacityTotal > 0 && `${course.capacityTotal}명`);
                   const cleanName = course.name
                     .replace(/\(PBL\)/ig, '')
                     .replace(/\(영어\)/ig, '')
@@ -1594,7 +1661,7 @@ function App() {
                         <span style={{ color: '#ccc' }}>|</span>
                         <span>{course.timeStr || '미정'}</span>
                         <span style={{ marginLeft: 'auto', color: course.pickupCount > 0 ? '#e65100' : 'var(--text-muted)', fontWeight: '700', fontSize: '0.7rem' }}>
-                          🧑‍🎓 {course.capacityTotal > 0 ? `정원 :${course.capacityTotal}명 / ${course.pickupCount}명 담음` : `${course.pickupCount}명 담음`}
+                          🧑‍🎓 {seats && `정원 ${seats} / `}{course.pickupCount}명 담음
                         </span>
                       </div>
                       <button style={{ position: 'absolute', top: '50%', right: '0.5rem', transform: 'translateY(-50%)', background: isAdded ? '#9e9e9e' : 'var(--primary)', color: 'white', border: 'none', borderRadius: '50%', width: '28px', height: '28px', cursor: isAdded ? 'default' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold' }}>
@@ -1742,6 +1809,7 @@ function App() {
               ['교수', detailCourse.professor],
               ['시간', detailCourse.timeStr],
               ['강의실', detailCourse.room],
+              ...[['신청 시기', detailStatus.text], ['조건', detailStatus.note]].filter(([, value]) => value),
               ['학점', `${detailCourse.credits}학점`],
               ['학수번호', detailCourse.code],
             ].map(([label, value]) => (

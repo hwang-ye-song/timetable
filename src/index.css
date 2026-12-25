@@ -118,90 +118,88 @@
   --radius-sm: var(--r-ctl);
 }
 
-/* 다크 모드: 휴대폰이나 PC의 화면 설정을 따라 자동으로 바뀐다. 색만 바뀌고 모양은 같다 */
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --danger: #ff8a8f;
-    --scroll: rgba(255, 255, 255, .2);
-    --block-line: 1px solid rgba(255, 255, 255, .08);
-    --page: #0e1015;
-    --panel: #171a21;
-    --panel-line: #272b36;
-    --panel-shadow: none;
-    --ink: #f1f3f8;
-    --ink-2: #c0c6d4;
-    --ink-3: #98a0b3;
-    --primary: #5b67f1;
-    --primary-hover: #6d78f6;
-    --tint: #242a4b;
-    --tint-hover: #2d345c;
-    --on-tint: #bcc4ff;
-    --ring: rgba(107, 119, 248, .34);
-    --accent: #ff9d8a;
-    --btn: #222630;
-    --btn-line: #303542;
-    --btn-ink: #e1e4ec;
-    --btn-hover: #2b303c;
-    --field: #1e222b;
-    --field-line: #2f3441;
-    --field-hover: #4a5165;
-    --cell: #171a21;
-    --head: #1b1f27;
-    --head-ink: #d5d9e4;
-    --gutter: #1b1f27;
-    --grid-line: #2a2f3b;
-    --line-h: #282d38;
-    --line-v: #22262f;
-    --line-half: #1d2028;
-    --block-hover: 0 0 0 1.5px var(--b);
-    --preview: #1f2443;
-    --pick: #434da3;
-    --list-line: #272b36;
-    --card: #1c2028;
-    --card-line: #262b36;
-    --card-hover-line: #454d66;
-    --hover: #222732;
-    --added: transparent;
-    --added-line: #262b36;
-    --chip: #2a2f3b;
-    --chip-ink: #c7cddb;
-    --sep: #3a4050;
-    --add: #2a3056;
-    --add-line: transparent;
-    --pop: #1f232d;
-    --pop-line: #333947;
-    --pop-shadow: 0 20px 50px rgba(0, 0, 0, .55);
-    --scrim: rgba(6, 7, 10, .7);
-    --nav: #13161c;
-    --nav-line: #272b36;
-    --c1: #593a19;
-    --t1: #ffe0b8;
-    --b1: #f5a24d;
-    --c2: #21407a;
-    --t2: #d3e4ff;
-    --b2: #6aa2ff;
-    --c3: #1d4c33;
-    --t3: #c3f3d2;
-    --b3: #56c67c;
-    --c4: #433480;
-    --t4: #e6dbff;
-    --b4: #a383ff;
-    --c5: #124d53;
-    --t5: #b9f2f1;
-    --b5: #3fc6c4;
-    --c6: #622c37;
-    --t6: #ffd6da;
-    --b6: #ff7d8b;
-    --c7: #4d481c;
-    --t7: #f5eeb4;
-    --b7: #d2c454;
-    --i-search: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2398a0b3' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21 21-4.34-4.34'/%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3C/svg%3E");
-    --i-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2398a0b3' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-    --i-plus: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23bcc4ff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14'/%3E%3Cpath d='M12 5v14'/%3E%3C/svg%3E");
-    --i-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23bcc4ff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
-    --i-calendar: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23bcc4ff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2v4'/%3E%3Cpath d='M16 2v4'/%3E%3Crect width='18' height='18' x='3' y='4' rx='2'/%3E%3Cpath d='M3 10h18'/%3E%3Cpath d='M8 14h.01'/%3E%3Cpath d='M12 14h.01'/%3E%3Cpath d='M16 14h.01'/%3E%3Cpath d='M8 18h.01'/%3E%3Cpath d='M12 18h.01'/%3E%3Cpath d='M16 18h.01'/%3E%3C/svg%3E");
-  }
+/* 다크 모드: 사용자가 고른 모드, 고르지 않았으면 기기 설정을 따른다 (index.html에서 data-theme을 정한다). 색만 바뀌고 모양은 같다 */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --danger: #ff8a8f;
+  --scroll: rgba(255, 255, 255, .2);
+  --block-line: 1px solid rgba(255, 255, 255, .08);
+  --page: #0e1015;
+  --panel: #171a21;
+  --panel-line: #272b36;
+  --panel-shadow: none;
+  --ink: #f1f3f8;
+  --ink-2: #c0c6d4;
+  --ink-3: #98a0b3;
+  --primary: #5b67f1;
+  --primary-hover: #6d78f6;
+  --tint: #242a4b;
+  --tint-hover: #2d345c;
+  --on-tint: #bcc4ff;
+  --ring: rgba(107, 119, 248, .34);
+  --accent: #ff9d8a;
+  --btn: #222630;
+  --btn-line: #303542;
+  --btn-ink: #e1e4ec;
+  --btn-hover: #2b303c;
+  --field: #1e222b;
+  --field-line: #2f3441;
+  --field-hover: #4a5165;
+  --cell: #171a21;
+  --head: #1b1f27;
+  --head-ink: #d5d9e4;
+  --gutter: #1b1f27;
+  --grid-line: #2a2f3b;
+  --line-h: #282d38;
+  --line-v: #22262f;
+  --line-half: #1d2028;
+  --block-hover: 0 0 0 1.5px var(--b);
+  --preview: #1f2443;
+  --pick: #434da3;
+  --list-line: #272b36;
+  --card: #1c2028;
+  --card-line: #262b36;
+  --card-hover-line: #454d66;
+  --hover: #222732;
+  --added: transparent;
+  --added-line: #262b36;
+  --chip: #2a2f3b;
+  --chip-ink: #c7cddb;
+  --sep: #3a4050;
+  --add: #2a3056;
+  --add-line: transparent;
+  --pop: #1f232d;
+  --pop-line: #333947;
+  --pop-shadow: 0 20px 50px rgba(0, 0, 0, .55);
+  --scrim: rgba(6, 7, 10, .7);
+  --nav: #13161c;
+  --nav-line: #272b36;
+  --c1: #593a19;
+  --t1: #ffe0b8;
+  --b1: #f5a24d;
+  --c2: #21407a;
+  --t2: #d3e4ff;
+  --b2: #6aa2ff;
+  --c3: #1d4c33;
+  --t3: #c3f3d2;
+  --b3: #56c67c;
+  --c4: #433480;
+  --t4: #e6dbff;
+  --b4: #a383ff;
+  --c5: #124d53;
+  --t5: #b9f2f1;
+  --b5: #3fc6c4;
+  --c6: #622c37;
+  --t6: #ffd6da;
+  --b6: #ff7d8b;
+  --c7: #4d481c;
+  --t7: #f5eeb4;
+  --b7: #d2c454;
+  --i-search: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2398a0b3' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21 21-4.34-4.34'/%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3C/svg%3E");
+  --i-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2398a0b3' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --i-plus: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23bcc4ff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14'/%3E%3Cpath d='M12 5v14'/%3E%3C/svg%3E");
+  --i-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23bcc4ff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+  --i-calendar: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23bcc4ff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2v4'/%3E%3Cpath d='M16 2v4'/%3E%3Crect width='18' height='18' x='3' y='4' rx='2'/%3E%3Cpath d='M3 10h18'/%3E%3Cpath d='M8 14h.01'/%3E%3Cpath d='M12 14h.01'/%3E%3Cpath d='M16 14h.01'/%3E%3Cpath d='M8 18h.01'/%3E%3Cpath d='M12 18h.01'/%3E%3Cpath d='M16 18h.01'/%3E%3C/svg%3E");
 }
 
 /* 이모지 자리에 보이는 선 아이콘 (Lucide, ISC License) */
@@ -653,4 +651,50 @@ button, input, select, .course-block, .timetable-cell { transition: background-c
   .bt-selects select:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
   .bt-foot { padding: 12px 18px calc(16px + env(safe-area-inset-bottom)); }
   .bt-foot .bt-secondary { padding: 0 14px; }
+}
+
+/* ── 과목 정보·저장 창, 알림, 빈 시간표 안내 ── */
+.sheet { max-width: 420px; }
+.course-detail { padding: 0 26px 20px; }
+.course-detail > div { display: flex; gap: 14px; padding: 9px 0; border-top: 1px solid var(--line-h); font-size: 14.5px; line-height: 1.5; }
+.course-detail dt { flex-shrink: 0; width: 60px; color: var(--ink-3); }
+.course-detail dd { min-width: 0; font-weight: var(--w-semi); white-space: pre-line; overflow-wrap: anywhere; }
+.bt-foot .btn-danger { color: var(--danger); }
+.save-choice { flex-direction: column; }
+.save-choice .bt-primary { flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.save-choice .bt-secondary:disabled { opacity: .6; cursor: default; }
+.toast { position: fixed; bottom: 32px; left: 50%; z-index: 1500; width: max-content; max-width: calc(100% - 32px); padding: 12px 18px; transform: translateX(-50%); border-radius: var(--r-ctl); background: var(--ink); color: var(--panel); font-size: 14px; font-weight: var(--w-semi); line-height: 1.4; text-align: center; box-shadow: 0 8px 24px rgba(20, 15, 40, .22); pointer-events: none; }
+.preview-info { display: block; margin-top: 5px; color: var(--ink-2); font-size: 13.5px; line-height: 1.5; }
+.preview-conflict { margin-top: 9px; padding: 9px 12px; border-radius: var(--r-chip); background: var(--c7); color: var(--t7); font-size: 13.5px; font-weight: 500; line-height: 1.5; word-break: keep-all; }
+.empty-guide { position: absolute; inset: 22px 0 0 24px; z-index: 40; display: flex; align-items: center; justify-content: center; padding: 16px; pointer-events: none; }
+.empty-guide > div { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 280px; padding: 22px 18px 18px; border: 1px solid var(--pop-line); border-radius: var(--r-pop); background: var(--pop); color: var(--ink); box-shadow: var(--pop-shadow); text-align: center; pointer-events: auto; }
+.empty-guide strong { font-size: 16.5px; font-weight: var(--w-bold); letter-spacing: -0.02em; }
+.empty-guide p { margin-bottom: 6px; color: var(--ink-3); font-size: 13.5px; line-height: 1.55; word-break: keep-all; text-wrap: balance; }
+.empty-guide p:only-child { margin: 0; }
+.empty-guide button { height: 46px; flex: none; border: 1px solid transparent; border-radius: var(--r-ctl); font-size: 14.5px; font-weight: var(--w-semi); }
+.empty-guide .bt-secondary { border-color: var(--btn-line); background: var(--btn); color: var(--btn-ink); }
+
+@media (max-width: 1024px) {
+  /* 버튼 뜻을 바로 알 수 있게 글자를 보여 준다 */
+  .header-folder-btn .hide-on-pc { display: inline !important; }
+  .header-action-btn .hide-on-mobile { display: inline; }
+  .header-action-btn:not(.theme-btn) { width: auto; padding: 0 12px !important; gap: 5px; font-size: 13px !important; }
+  /* 아이폰은 16px보다 작은 입력칸을 누르면 화면을 확대한다 */
+  .search-input, .search-section select, .bt-selects select, #root > div[style*="z-index: 9999"] input, #root > div[style*="z-index: 9999"] select { font-size: 16px !important; }
+  .toast { bottom: calc(76px + env(safe-area-inset-bottom)); }
+}
+
+@media (max-width: 600px) {
+  /* 첫 줄은 시간표 이름과 로그인, 둘째 줄은 버튼 세 개 */
+  .header-top-row { row-gap: 4px; }
+  .header-top-row::before { content: ''; order: 1; flex-basis: 100%; }
+  .header-btn-group { display: contents !important; }
+  .header-title-group { flex: 1 1 0; min-width: 0; }
+  .header-title-group > * { flex-shrink: 0; }
+  .header-title { flex-shrink: 1; min-width: 0; }
+  .header-title-text { overflow: hidden; text-overflow: ellipsis; }
+  .header-title svg { flex-shrink: 0; }
+  .header-action-btn:not(.theme-btn) { flex: 1 1 0; order: 2; padding: 0 4px !important; }
+  .theme-btn { width: 32px; height: 32px; border-color: transparent !important; background: transparent !important; color: var(--ink-3) !important; }
+  .course-detail { padding: 0 18px 16px; }
 }

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import { supabase } from './utils/supabaseClient';
 import html2canvas from 'html2canvas';
-import { CalendarPlus } from 'lucide-react';
+import { CalendarPlus, Moon, SlidersHorizontal, Sun, X } from 'lucide-react';
 import AuthModal, { ADMIN_USERNAMES } from './AuthModal';
 import AdminModal from './AdminModal';
 import './index.css';
@@ -197,6 +197,41 @@ const assignColors = (current, added) => {
   return list;
 };
 
+// 휴대폰에서는 아래에서, PC에서는 가운데에 뜨는 작은 창
+function Sheet({ title, subtitle, onClose, children }) {
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return (
+    <div className="bt-scrim" onClick={onClose}>
+      <div className="bt-dialog sheet" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
+        <div className="bt-head">
+          <div>
+            <h2>{title}</h2>
+            {subtitle && <p>{subtitle}</p>}
+          </div>
+          <button className="bt-icon-btn" onClick={onClose} aria-label="닫기"><X size={20} aria-hidden="true" /></button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// 저장하지 않은 시간표. 새로고침해도 이어서 짤 수 있게 이 브라우저에만 남긴다
+const DRAFT_KEY = 'timetable_draft';
+const readDraft = () => {
+  try {
+    const draft = JSON.parse(localStorage.getItem(DRAFT_KEY));
+    return draft?.semester === SEMESTER.id ? draft : null;
+  } catch {
+    return null;
+  }
+};
+
 function App() {
   const [allCourses, setAllCourses] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -214,7 +249,7 @@ function App() {
   const [dragMode, setDragMode] = useState(null); // 'select' or 'deselect'
   const [isTimeSelectMode, setIsTimeSelectMode] = useState(false);
   const [isMobileView, setIsMobileView] = useState(window.innerWidth <= 1024);
-  const [isFilterCollapsed, setIsFilterCollapsed] = useState(false);
+  const [isFilterCollapsed, setIsFilterCollapsed] = useState(true); // 휴대폰에서만 접는다
   const [displayCount, setDisplayCount] = useState(50);
 
   const [myTimetable, setMyTimetable] = useState([]);
@@ -233,6 +268,12 @@ function App() {
   const [basicStart, setBasicStart] = useState(null); // 가입 정보로 자동으로 만들 때의 단과대·학과·학년
   const [mobilePreviewCourse, setMobilePreviewCourse] = useState(null);
   const [capturedImageUrl, setCapturedImageUrl] = useState(null);
+  const [currentId, setCurrentId] = useState(null); // 지금 열어 둔 저장된 시간표
+  const [detailCourse, setDetailCourse] = useState(null); // 휴대폰에서 누른 과목
+  const [showSaveChoice, setShowSaveChoice] = useState(false);
+  const [toast, setToast] = useState('');
+  const linkedTimetables = useRef(new WeakSet()); // 링크로 연 시간표. 고치기 전에는 짜던 시간표를 덮어쓰지 않는다
+  const [theme, setTheme] = useState(document.documentElement.dataset.theme); // 첫 값은 index.html에서 정한다
   const timetableRef = useRef(null);
 
   const getUserId = () => {
@@ -244,6 +285,26 @@ function App() {
     return uid;
   };
 
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  // 모드를 직접 고르기 전에는 기기 설정이 바뀌면 따라간다
+  useEffect(() => {
+    const dark = window.matchMedia('(prefers-color-scheme: dark)');
+    const follow = () => {
+      if (!localStorage.getItem('theme')) setTheme(dark.matches ? 'dark' : 'light');
+    };
+    dark.addEventListener('change', follow);
+    return () => dark.removeEventListener('change', follow);
+  }, []);
+
+  const toggleTheme = () => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('theme', next);
+    setTheme(next);
+  };
+
   // localStorage에서 로그인 상태 복원
   useEffect(() => {
     const saved = localStorage.getItem('app_user');
@@ -252,6 +313,8 @@ function App() {
         const user = JSON.parse(saved);
         setAuthInfo({ type: 'member', user });
       } catch { }
+    } else if (readDraft()) {
+      setAuthInfo({ type: 'guest' }); // 비회원이 짜던 시간표가 있으면 바로 이어서 보여 준다
     }
   }, []);
 
@@ -379,7 +442,13 @@ function App() {
 
         const urlParams = new URLSearchParams(window.location.search);
         const timetableId = urlParams.get('id');
-        if (timetableId) {
+        const draft = readDraft();
+        if (draft && (!timetableId || timetableId === draft.savedId)) {
+          const byId = new Map(uniqueProcessed.map(c => [c.id, c]));
+          setMyTimetable(draft.courses.filter(([id]) => byId.has(id)).map(([id, colorIndex]) => ({ ...byId.get(id), colorIndex })));
+          setTimetableName(draft.name);
+          setCurrentId(draft.savedId);
+        } else if (timetableId) {
           const { data: tbData, error: tbError } = await supabase
             .from('timetables')
             .select('course_ids, name')
@@ -388,7 +457,9 @@ function App() {
 
           if (tbData && !tbError) {
             const savedCourses = uniqueProcessed.filter(c => tbData.course_ids.includes(String(c.id)));
+            linkedTimetables.current.add(savedCourses);
             setMyTimetable(savedCourses);
+            setCurrentId(timetableId);
             if (tbData.name) setTimetableName(tbData.name);
           }
         }
@@ -400,6 +471,26 @@ function App() {
     };
     loadData();
   }, []);
+
+  useEffect(() => {
+    if (loading || allCourses.length === 0 || linkedTimetables.current.has(myTimetable)) return;
+    if (myTimetable.length === 0) {
+      localStorage.removeItem(DRAFT_KEY);
+      return;
+    }
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({
+      semester: SEMESTER.id,
+      name: timetableName,
+      savedId: currentId,
+      courses: myTimetable.map(c => [c.id, c.colorIndex]),
+    }));
+  }, [loading, allCourses, myTimetable, timetableName, currentId]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(''), 2500);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   const allDepartments = useMemo(() => {
     const depts = new Set();
@@ -483,7 +574,8 @@ function App() {
         const term = searchTerm.replace(/\s+/g, '').toLowerCase();
         const courseName = (course.name || '').replace(/\s+/g, '').toLowerCase();
         const courseCode = (course.code || '').replace(/\s+/g, '').toLowerCase();
-        if (!courseName.includes(term) && !courseCode.includes(term)) return false;
+        const professor = (course.professor || '').replace(/\s+/g, '').toLowerCase();
+        if (!courseName.includes(term) && !courseCode.includes(term) && !professor.includes(term)) return false;
       }
 
       // 5. 요일/시간 필터 (정밀 검색 모드)
@@ -524,6 +616,9 @@ function App() {
     setDisplayCount(50);
   }, [filteredCourses]);
 
+  // 휴대폰에서 접혀 있는 필터 가운데 골라 둔 것의 수
+  const detailFilterCount = [selectedCourseType !== '전체', selectedArea !== '전체', selectedExactSlots.length > 0].filter(Boolean).length;
+
   const handleScroll = (e) => {
     const { scrollTop, clientHeight, scrollHeight } = e.target;
     // 맨 밑으로 스크롤 시 50개씩 추가 로드
@@ -534,35 +629,17 @@ function App() {
     }
   };
 
-  const executeAddCourse = (course, isMobileOverwrite = false) => {
-    let conflictingCourses = [];
-    if (course.timeSlots) {
-      course.timeSlots.forEach(newSlot => {
-        myTimetable.forEach(existing => {
-          existing.timeSlots?.forEach(exSlot => {
-            if (newSlot.day === exSlot.day) {
-              if ((newSlot.start >= exSlot.start && newSlot.start < exSlot.end) ||
-                (newSlot.end > exSlot.start && newSlot.end <= exSlot.end) ||
-                (newSlot.start <= exSlot.start && newSlot.end >= exSlot.end)) {
-                if (!conflictingCourses.includes(existing)) {
-                  conflictingCourses.push(existing);
-                }
-              }
-            }
-          });
-        });
-      });
-    }
+  const totalCredits = myTimetable.reduce((sum, course) => sum + (Number(course.credits) || 0), 0);
 
-    if (conflictingCourses.length > 0) {
-      if (isMobileOverwrite) {
-        if (!window.confirm("해당 시간에 이미 과목이 있습니다. 겹치는 과목은 삭제되는데 추가하시겠습니까?")) {
-          return;
-        }
-      } else {
-        alert("시간이 겹치는 과목이 있습니다!");
-        return;
-      }
+  const findConflicts = (course) => myTimetable.filter(existing =>
+    existing.timeSlots?.some(ex => course.timeSlots?.some(slot =>
+      slot.day === ex.day && slot.start < ex.end && slot.end > ex.start)));
+
+  const executeAddCourse = (course, isMobileOverwrite = false) => {
+    const conflictingCourses = findConflicts(course);
+    if (conflictingCourses.length > 0 && !isMobileOverwrite) {
+      alert(`시간이 겹치는 과목이 있습니다!\n${conflictingCourses.map(c => c.name).join(', ')}`);
+      return;
     }
 
     const usedColors = new Set(myTimetable.map(c => c.colorIndex % 7));
@@ -580,7 +657,7 @@ function App() {
 
     setMyTimetable([...nextTimetable, newCourse]);
     setShareUrl('');
-    setIsFilterCollapsed(false);
+    if (isMobileView) setToast(`‘${course.name}’ 담았어요`);
 
     // 로컬 상태만 증가 (동일 계정의 다른 저장된 시간표에 이미 존재한다면 카운트 증가 생략)
     const alreadyHas = savedTimetables.some(tbl => tbl.course_ids?.map(String).includes(String(course.id)));
@@ -640,13 +717,16 @@ function App() {
     }));
     setMyTimetable(next);
     setShareUrl('');
-    if (!keepCurrent) window.history.pushState({}, '', window.location.pathname);
+    if (!keepCurrent) {
+      window.history.pushState({}, '', window.location.pathname);
+      setCurrentId(null);
+    }
     setShowBasicModal(false);
     setMobileTab('timetable');
   };
 
-  const removeCourse = (courseCode) => {
-    if (window.innerWidth <= 1024) {
+  const removeCourse = (courseCode, ask = true) => {
+    if (ask && window.innerWidth <= 1024) {
       const courseToRemove = myTimetable.find(c => c.code === courseCode);
       if (courseToRemove && !window.confirm(`[${courseToRemove.name}] 과목을 시간표에서 삭제하시겠습니까?`)) {
         return;
@@ -750,9 +830,15 @@ function App() {
       return;
     }
     if (!authInfo || authInfo.type !== 'member') {
-      alert('시간표 저장은 회원만 가능합니다.\n회원으로 로그인 해주세요!');
+      if (confirm('시간표를 저장하려면 로그인이 필요해요.\n지금 담은 과목은 그대로 남아 있어요. 로그인할까요?')) setAuthInfo(null);
       return;
     }
+    if (savedTimetables.some(t => t.id === currentId)) setShowSaveChoice(true);
+    else saveAsNew();
+  };
+
+  const saveAsNew = async () => {
+    setShowSaveChoice(false);
     const appUserId = authInfo.user.id;
 
     // 저장 수 체크
@@ -766,28 +852,59 @@ function App() {
       return;
     }
 
+    // 목록에서 헷갈리지 않게 같은 이름이 있으면 번호를 붙인다
+    const names = new Set(savedTimetables.map(t => t.name));
+    let name = timetableName;
+    for (let n = 2; names.has(name); n++) name = `${timetableName.replace(/ \d+$/, '')} ${n}`;
+
     setSaving(true);
     const courseIds = myTimetable.map(c => String(c.id));
     try {
       const { data, error } = await supabase
         .from('timetables')
-        .insert([{ course_ids: courseIds, app_user_id: appUserId, name: timetableName }])
+        .insert([{ course_ids: courseIds, app_user_id: appUserId, name }])
         .select()
         .single();
 
       if (error) throw error;
 
       setSavedTimetables(prev => [data, ...prev]);
+      setTimetableName(name);
+      setCurrentId(data.id);
       const newUrl = `${window.location.origin}?id=${data.id}`;
       setShareUrl(newUrl);
       window.history.pushState({}, '', `?id=${data.id}`);
-      alert(`"${timetableName}" 저장 완료! (${count + 1}/3)`);
+      setToast(`‘${name}’ 저장했어요 (${count + 1}/3)`);
     } catch (err) {
       console.error(err);
-      alert('저장 실패. DB 연동을 확인해주세요.');
+      alert('저장하지 못했습니다. 인터넷 연결을 확인하고 다시 시도해주세요.');
     } finally {
       setSaving(false);
     }
+  };
+
+  // 시간표를 고치거나 지울 때 DB가 주인인지 확인한다. 관리자는 아이디가 공개돼 있어 비밀번호까지 확인한다
+  const ownerParams = () => {
+    const { username } = authInfo.user;
+    const isAdmin = ADMIN_USERNAMES.includes(username);
+    const password = isAdmin ? prompt('관리자 비밀번호를 입력해주세요.') : null;
+    return isAdmin && !password ? null : { p_username: username, p_password: password };
+  };
+
+  const overwriteSaved = async () => {
+    setShowSaveChoice(false);
+    const owner = ownerParams();
+    if (!owner) return;
+    setSaving(true);
+    const courseIds = myTimetable.map(c => String(c.id));
+    const { data: updated } = await supabase.rpc('update_timetable', { p_id: currentId, p_name: timetableName, p_course_ids: courseIds, ...owner });
+    setSaving(false);
+    if (!updated) {
+      alert('저장하지 못했습니다. 다시 시도해주세요.');
+      return;
+    }
+    setSavedTimetables(prev => prev.map(t => t.id === currentId ? { ...t, name: timetableName, course_ids: courseIds } : t));
+    setToast(`‘${timetableName}’에 덮어썼어요`);
   };
 
   const downloadTimetableImage = async () => {
@@ -830,12 +947,9 @@ function App() {
 
   const deleteSavedTimetable = async (id) => {
     if (!confirm('저장된 시간표를 삭제하시겠습니까?')) return;
-    // DB가 주인인지 확인하고 지운다. 관리자는 아이디가 공개돼 있어 비밀번호까지 확인한다
-    const { username } = authInfo.user;
-    const isAdmin = ADMIN_USERNAMES.includes(username);
-    const password = isAdmin ? prompt('관리자 비밀번호를 입력해주세요.') : null;
-    if (isAdmin && !password) return;
-    const { data: deleted } = await supabase.rpc('delete_timetable', { p_id: id, p_username: username, p_password: password });
+    const owner = ownerParams();
+    if (!owner) return;
+    const { data: deleted } = await supabase.rpc('delete_timetable', { p_id: id, ...owner });
     if (!deleted) {
       alert('시간표를 삭제하지 못했습니다. 다시 시도해주세요.');
       return;
@@ -847,6 +961,7 @@ function App() {
     const courses = (allCoursesData || allCourses).filter(c => tbl.course_ids.includes(String(c.id)));
     setMyTimetable(courses);
     setTimetableName(tbl.name || '내 시간표');
+    setCurrentId(tbl.id);
     const newUrl = `${window.location.origin}?id=${tbl.id}`;
     window.history.pushState({}, '', `?id=${tbl.id}`);
     setShowSavedList(false);
@@ -888,9 +1003,11 @@ function App() {
               zIndex: 10
             }}
             onClick={() => {
-              if (!isTimeSelectMode) removeCourse(course.code);
+              if (isTimeSelectMode) return;
+              if (isMobileView) setDetailCourse(course);
+              else removeCourse(course.code);
             }}
-            title="클릭하여 삭제"
+            title={isMobileView ? undefined : '클릭하여 삭제'}
           >
             <div className="title" style={{ display: 'flex', alignItems: 'center', gap: '2px', flexWrap: 'wrap', color: '#ffffff' }}>
               <span className="course-title-text" style={{ fontWeight: '800' }}>{course.name}</span>
@@ -1098,6 +1215,21 @@ function App() {
           {renderCourseBlocks(earliestHour, totalRows)}
         </div>
 
+        {isMobileView && !isTimeSelectMode && !mobilePreviewCourse && myTimetable.length === 0 && (
+          <div className="empty-guide" data-html2canvas-ignore="true">
+            <div>
+              {loading ? <p>과목을 불러오고 있어요…</p> : (
+                <>
+                  <strong>아직 담은 과목이 없어요</strong>
+                  <p>학과와 학년만 고르면 졸업 필수 과목을 한 번에 담아 줘요.</p>
+                  <button className="bt-primary" onClick={() => openBasicModal()}>기본 시간표 만들기</button>
+                  <button className="bt-secondary" onClick={() => setMobileTab('search')}>과목 직접 찾기</button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
         {!isTimeSelectMode && myTimetable.some(c => !c.timeSlots || c.timeSlots.length === 0 || isSpecialCourse(c)) && (
           <div className="special-courses-container" style={{ padding: '12px', borderTop: '2px dashed #e2e6eb', backgroundColor: '#fafbfc' }}>
             <strong className="special-course-header" style={{ fontSize: '0.85rem', color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '5px' }}>
@@ -1106,7 +1238,7 @@ function App() {
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
               {myTimetable.filter(c => !c.timeSlots || c.timeSlots.length === 0 || isSpecialCourse(c)).map(course => (
                 <div key={course.code} className="special-course-tag" style={{ padding: '6px 10px', backgroundColor: COURSE_COLORS[course.colorIndex % 7], color: '#ffffff', borderRadius: '4px', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 'bold', boxShadow: '0 2px 4px rgba(0,0,0,0.1)' }}>
-                  <span className="special-course-text">{course.name}</span>
+                  <span className="special-course-text" onClick={() => isMobileView && setDetailCourse(course)}>{course.name}</span>
                   <button className="special-course-remove" onClick={() => removeCourse(course.code)} style={{ background: 'rgba(0,0,0,0.2)', border: 'none', color: '#fff', width: '20px', height: '20px', borderRadius: '50%', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold' }}>✕</button>
                 </div>
               ))}
@@ -1116,6 +1248,8 @@ function App() {
       </div>
     )
   };
+
+  const previewConflicts = mobilePreviewCourse ? findConflicts(mobilePreviewCourse) : [];
 
   return (
     <>
@@ -1131,7 +1265,7 @@ function App() {
                 className="header-title"
                 onClick={() => setShowTitleMenu(!showTitleMenu)}
               >
-                {timetableName}
+                <span className="header-title-text">{timetableName}</span>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
               </h1>
 
@@ -1152,6 +1286,7 @@ function App() {
                     onClick={() => {
                       if (confirm("현재 시간표를 초기화하고 새 시간표를 만드시겠습니까?")) {
                         setMyTimetable([]);
+                        setCurrentId(null);
                         setTimetableName('새 시간표');
                         setShareUrl('');
                         window.history.pushState({}, '', window.location.pathname);
@@ -1170,7 +1305,7 @@ function App() {
                   className="header-folder-btn"
                   onClick={() => setShowSavedList(v => !v)}
                 >
-                  📂 <span className="hide-on-mobile">내 시간표</span> {savedTimetables.length > 0 ? `(${savedTimetables.length}/3)` : ''}
+                  📂 <span className="hide-on-mobile">내 시간표</span><span className="hide-on-pc">목록</span> {savedTimetables.length > 0 ? `(${savedTimetables.length}/3)` : ''}
                 </button>
                 {showSavedList && (
                   <div style={{ position: 'absolute', top: '110%', left: 0, backgroundColor: 'white', borderRadius: '8px', boxShadow: '0 4px 16px rgba(0,0,0,0.18)', zIndex: 200, minWidth: '220px', overflow: 'hidden' }}>
@@ -1191,7 +1326,7 @@ function App() {
               </div>
 
               <span className="header-credit-badge">
-                총 {myTimetable.reduce((sum, course) => sum + (Number(course.credits) || 0), 0)}학점
+                총 {totalCredits}학점
               </span>
             </div>
             <div className="header-btn-group" data-html2canvas-ignore="true" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1218,6 +1353,7 @@ function App() {
                           localStorage.removeItem('app_user');
                           setAuthInfo(null);
                           setMyTimetable([]);
+                          setCurrentId(null);
                           setSavedTimetables([]);
                         } else {
                           localStorage.removeItem('app_user');
@@ -1231,6 +1367,14 @@ function App() {
                   </div>
                 </div>
               )}
+              <button
+                className="header-action-btn theme-btn"
+                onClick={toggleTheme}
+                aria-label={theme === 'dark' ? '라이트 모드로 바꾸기' : '다크 모드로 바꾸기'}
+                title={theme === 'dark' ? '라이트 모드로 바꾸기' : '다크 모드로 바꾸기'}
+              >
+                {theme === 'dark' ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
+              </button>
               <button
                 className="header-action-btn"
                 onClick={() => openBasicModal()}
@@ -1266,9 +1410,10 @@ function App() {
             <div style={{ display: 'flex', gap: '0.5rem' }}>
               <button
                 className="mobile-search-btn"
+                aria-expanded={!isFilterCollapsed}
                 onClick={() => setIsFilterCollapsed(!isFilterCollapsed)}
               >
-                🔍 검색
+                <SlidersHorizontal size={15} aria-hidden="true" /> {isFilterCollapsed ? '상세 필터' : '필터 접기'}{isFilterCollapsed && detailFilterCount > 0 && ` ${detailFilterCount}`}
               </button>
               <button
                 onClick={() => {
@@ -1282,9 +1427,9 @@ function App() {
                   }
                   handleFilterChange(setSelectedGrade, '전체');
                   handleFilterChange(setSelectedCredit, '전체');
+                  handleFilterChange(setSelectedCourseType, '전체');
                   handleFilterChange(setSelectedArea, '전체');
                   handleFilterChange(setSelectedExactSlots, []);
-                  setIsFilterCollapsed(false);
                 }}
                 style={{ padding: '0.4rem 0.8rem', fontSize: '0.8rem', backgroundColor: '#f0f2f5', color: '#555', border: '1px solid #ddd', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold' }}
               >
@@ -1297,57 +1442,57 @@ function App() {
             <input
               type="text"
               className="search-input"
-              placeholder="과목,학수번호 검색"
+              placeholder="과목명, 교수, 학수번호 검색"
               value={searchTerm}
               onChange={(e) => handleFilterChange(setSearchTerm, e.target.value)}
               style={{ padding: '0.6rem', borderRadius: 'var(--radius-sm)', border: '1px solid var(--surface-border)', outline: 'none' }}
             />
 
-            {!isFilterCollapsed && (
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <select
+                value={selectedCollege}
+                onChange={(e) => {
+                  handleFilterChange(setSelectedCollege, e.target.value);
+                  handleFilterChange(setSelectedDept, '전체');
+                }}
+                style={{ flex: 1, padding: '0.6rem', borderRadius: 'var(--radius-sm)', border: '1px solid var(--surface-border)', outline: 'none', cursor: 'pointer', fontSize: '0.85rem' }}
+              >
+                <option value="전체">모든 단과대</option>
+                {Object.keys(COLLEGE_MAPPING).map(col => <option key={col} value={col}>{col}</option>)}
+              </select>
+
+              <select
+                value={selectedDept}
+                onChange={(e) => handleFilterChange(setSelectedDept, e.target.value)}
+                style={{
+                  flex: 2,
+                  padding: '0.6rem',
+                  borderRadius: 'var(--radius-sm)',
+                  border: '1px solid var(--surface-border)',
+                  outline: 'none',
+                  cursor: 'pointer',
+                  fontSize: selectedDept.length > 13 ? '0.75rem' : '0.85rem',
+                  textOverflow: 'ellipsis'
+                }}
+              >
+                {availableDepartments.map(dept => <option key={dept} value={dept}>{dept}</option>)}
+              </select>
+            </div>
+
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <select value={selectedGrade} onChange={(e) => handleFilterChange(setSelectedGrade, e.target.value)} style={{ flex: 1, padding: '0.6rem', borderRadius: 'var(--radius-sm)', border: 'none' }}>
+                <option value="전체">학년</option>
+                {["1", "2", "3", "4", "5", "6", "공통"].map(grade => <option key={grade} value={grade}>{grade === '공통' ? '공통' : grade + '학년'}</option>)}
+              </select>
+
+              <select value={selectedCredit} onChange={(e) => handleFilterChange(setSelectedCredit, e.target.value)} style={{ flex: 1, padding: '0.6rem', borderRadius: 'var(--radius-sm)', border: 'none' }}>
+                <option value="전체">학점</option>
+                {['1', '2', '3', '4', '5', '6'].map(credit => <option key={credit} value={credit}>{credit}학점</option>)}
+              </select>
+            </div>
+
+            {(!isMobileView || !isFilterCollapsed) && (
               <>
-                <div style={{ display: 'flex', gap: '0.5rem' }}>
-                  <select
-                    value={selectedCollege}
-                    onChange={(e) => {
-                      handleFilterChange(setSelectedCollege, e.target.value);
-                      handleFilterChange(setSelectedDept, '전체');
-                    }}
-                    style={{ flex: 1, padding: '0.6rem', borderRadius: 'var(--radius-sm)', border: '1px solid var(--surface-border)', outline: 'none', cursor: 'pointer', fontSize: '0.85rem' }}
-                  >
-                    <option value="전체">모든 단과대</option>
-                    {Object.keys(COLLEGE_MAPPING).map(col => <option key={col} value={col}>{col}</option>)}
-                  </select>
-
-                  <select
-                    value={selectedDept}
-                    onChange={(e) => handleFilterChange(setSelectedDept, e.target.value)}
-                    style={{
-                      flex: 2,
-                      padding: '0.6rem',
-                      borderRadius: 'var(--radius-sm)',
-                      border: '1px solid var(--surface-border)',
-                      outline: 'none',
-                      cursor: 'pointer',
-                      fontSize: selectedDept.length > 13 ? '0.75rem' : '0.85rem',
-                      textOverflow: 'ellipsis'
-                    }}
-                  >
-                    {availableDepartments.map(dept => <option key={dept} value={dept}>{dept}</option>)}
-                  </select>
-                </div>
-
-                <div style={{ display: 'flex', gap: '0.5rem' }}>
-                  <select value={selectedGrade} onChange={(e) => handleFilterChange(setSelectedGrade, e.target.value)} style={{ flex: 1, padding: '0.6rem', borderRadius: 'var(--radius-sm)', border: 'none' }}>
-                    <option value="전체">학년</option>
-                    {["1", "2", "3", "4", "5", "6", "공통"].map(grade => <option key={grade} value={grade}>{grade === '공통' ? '공통' : grade + '학년'}</option>)}
-                  </select>
-
-                  <select value={selectedCredit} onChange={(e) => handleFilterChange(setSelectedCredit, e.target.value)} style={{ flex: 1, padding: '0.6rem', borderRadius: 'var(--radius-sm)', border: 'none' }}>
-                    <option value="전체">학점</option>
-                    {['1', '2', '3', '4', '5', '6'].map(credit => <option key={credit} value={credit}>{credit}학점</option>)}
-                  </select>
-                </div>
-
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
                   <select value={selectedCourseType} onChange={(e) => handleFilterChange(setSelectedCourseType, e.target.value)} style={{ flex: 1, padding: '0.6rem', borderRadius: 'var(--radius-sm)', border: 'none' }}>
                     {allCourseTypes.map(type => <option key={type} value={type}>{type === '전체' ? '이수구분 전체' : type}</option>)}
@@ -1466,7 +1611,7 @@ function App() {
         <div className="mobile-bottom-nav hide-on-pc">
           <button className={`nav-btn ${mobileTab === 'timetable' ? 'active' : ''}`} onClick={() => setMobileTab('timetable')}>
             <div style={{ fontSize: '1.2rem' }}>📅</div>
-            <div style={{ fontSize: '0.7rem', fontWeight: '600', marginTop: '2px' }}>시간표</div>
+            <div style={{ fontSize: '0.7rem', fontWeight: '600', marginTop: '2px' }}>시간표{totalCredits > 0 && ` · ${totalCredits}학점`}</div>
           </button>
           <button className={`nav-btn ${mobileTab === 'search' ? 'active' : ''}`} onClick={() => setMobileTab('search')}>
             <div style={{ fontSize: '1.2rem' }}>🔍</div>
@@ -1494,6 +1639,10 @@ function App() {
             </div>
             <div style={{ fontSize: '0.85rem', color: 'var(--text-main)' }}>
               <strong>{mobilePreviewCourse.name}</strong> <span style={{ color: 'var(--text-muted)' }}>({mobilePreviewCourse.professor})</span>
+              <span className="preview-info">{mobilePreviewCourse.credits}학점 · {mobilePreviewCourse.timeStr}</span>
+              {previewConflicts.length > 0 && (
+                <p className="preview-conflict">‘{previewConflicts.map(c => c.name).join('’, ‘')}’ 시간과 겹쳐요. 바꿔 담으면 이 과목은 빠져요.</p>
+              )}
             </div>
             <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.2rem' }}>
               <button
@@ -1510,7 +1659,7 @@ function App() {
                 }}
                 style={{ flex: 1, padding: '0.7rem', backgroundColor: 'var(--primary)', color: 'white', border: 'none', borderRadius: 'var(--radius-sm)', fontWeight: 'bold', cursor: 'pointer' }}
               >
-                추가하기
+                {previewConflicts.length > 0 ? '바꿔 담기' : '추가하기'}
               </button>
             </div>
           </div>
@@ -1586,6 +1735,36 @@ function App() {
         )}
         {showAdminModal && <AdminModal onClose={() => setShowAdminModal(false)} />}
       </div>
+      {detailCourse && (
+        <Sheet title={detailCourse.name} subtitle={detailCourse.course_type} onClose={() => setDetailCourse(null)}>
+          <dl className="course-detail">
+            {[
+              ['교수', detailCourse.professor],
+              ['시간', detailCourse.timeStr],
+              ['강의실', detailCourse.room],
+              ['학점', `${detailCourse.credits}학점`],
+              ['학수번호', detailCourse.code],
+            ].map(([label, value]) => (
+              <div key={label}><dt>{label}</dt><dd>{value || '미정'}</dd></div>
+            ))}
+          </dl>
+          <div className="bt-foot">
+            <button className="bt-secondary btn-danger" onClick={() => { removeCourse(detailCourse.code, false); setDetailCourse(null); setToast(`‘${detailCourse.name}’ 뺐어요`); }}>시간표에서 빼기</button>
+            <button className="bt-primary" onClick={() => setDetailCourse(null)}>닫기</button>
+          </div>
+        </Sheet>
+      )}
+      {showSaveChoice && (
+        <Sheet title="어떻게 저장할까요?" subtitle={`저장된 시간표 ${savedTimetables.length}/3`} onClose={() => setShowSaveChoice(false)}>
+          <div className="bt-foot save-choice">
+            <button className="bt-primary" onClick={overwriteSaved}>‘{savedTimetables.find(t => t.id === currentId)?.name || '내 시간표'}’에 덮어쓰기</button>
+            <button className="bt-secondary" onClick={saveAsNew} disabled={savedTimetables.length >= 3}>
+              {savedTimetables.length >= 3 ? '새로 저장하려면 목록에서 하나를 지워 주세요' : '새 시간표로 저장'}
+            </button>
+          </div>
+        </Sheet>
+      )}
+      {toast && <div className="toast" role="status">{toast}</div>}
       {showBasicModal && (
         <Suspense fallback={null}>
           <BasicTimetableModal

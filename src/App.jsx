@@ -1,9 +1,19 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import { supabase } from './utils/supabaseClient';
 import html2canvas from 'html2canvas';
+import { CalendarPlus } from 'lucide-react';
 import AuthModal from './AuthModal';
 import AdminModal from './AdminModal';
 import './index.css';
+
+const BasicTimetableModal = lazy(() => import('./BasicTimetableModal'));
+
+// 학기별 과목 표. 학기를 바꾸려면 SEMESTER만 고치면 된다
+const SEMESTERS = {
+  '2026-1': { id: '1', label: '2026년 1학기', table: 'courses_2026_1' },
+  '2026-2': { id: '2', label: '2026년 2학기', table: 'courses' },
+};
+const SEMESTER = SEMESTERS['2026-2'];
 
 // 시간 파싱 유틸리티
 const parseTimeStr = (str) => {
@@ -177,6 +187,15 @@ const COLLEGE_MAPPING = {
     "미디어학과"
   ]
 };
+// 이미 쓴 색을 피해 새 과목에 색을 정한다
+const assignColors = (current, added) => {
+  const list = [...current];
+  added.forEach(course => {
+    const counts = COURSE_COLORS.map((_, i) => list.filter(c => c.colorIndex % 7 === i).length);
+    list.push({ ...course, colorIndex: counts.indexOf(Math.min(...counts)) });
+  });
+  return list;
+};
 
 function App() {
   const [allCourses, setAllCourses] = useState([]);
@@ -209,6 +228,7 @@ function App() {
   const [showSavedList, setShowSavedList] = useState(false);
   const [authInfo, setAuthInfo] = useState(null); // null = 선택 전, { type: 'guest'|'member', user } 
   const [showAdminModal, setShowAdminModal] = useState(false);
+  const [showBasicModal, setShowBasicModal] = useState(false);
   const [mobilePreviewCourse, setMobilePreviewCourse] = useState(null);
   const [capturedImageUrl, setCapturedImageUrl] = useState(null);
   const timetableRef = useRef(null);
@@ -263,7 +283,7 @@ function App() {
 
         while (true) {
           const { data, error } = await supabase
-            .from('courses')
+            .from(SEMESTER.table)
             .select('*')
             .range(from, from + step - 1);
 
@@ -583,6 +603,25 @@ function App() {
       }
       executeAddCourse(course, false);
     }
+  };
+
+  const closeBasicModal = useCallback(() => setShowBasicModal(false), []);
+
+  const applyBasicTimetable = (courses, keepCurrent) => {
+    const next = assignColors(keepCurrent ? myTimetable : [], courses);
+    const before = new Set(myTimetable.map(c => c.id));
+    const after = new Set(next.map(c => c.id));
+    // 담은 인원 표시: 저장된 시간표에 이미 있는 과목은 세지 않는다
+    const isSaved = (id) => savedTimetables.some(tbl => tbl.course_ids?.map(String).includes(String(id)));
+    setAllCourses(prev => prev.map(c => {
+      const change = (after.has(c.id) ? 1 : 0) - (before.has(c.id) ? 1 : 0);
+      return change === 0 || isSaved(c.id) ? c : { ...c, pickupCount: Math.max((c.pickupCount || 0) + change, 0) };
+    }));
+    setMyTimetable(next);
+    setShareUrl('');
+    if (!keepCurrent) window.history.pushState({}, '', window.location.pathname);
+    setShowBasicModal(false);
+    setMobileTab('timetable');
   };
 
   const removeCourse = (courseCode) => {
@@ -1163,6 +1202,15 @@ function App() {
                 </div>
               )}
               <button
+                className="header-action-btn"
+                onClick={() => setShowBasicModal(true)}
+                disabled={loading}
+                aria-label="기본 시간표 만들기"
+                title="졸업 필수 과목으로 시간표 만들기"
+              >
+                <CalendarPlus size={17} aria-hidden="true" /> <span className="hide-on-mobile">기본 시간표</span>
+              </button>
+              <button
                 className="header-action-btn btn-green"
                 onClick={downloadTimetableImage}
               >
@@ -1508,6 +1556,24 @@ function App() {
         )}
         {showAdminModal && <AdminModal onClose={() => setShowAdminModal(false)} />}
       </div>
+      {showBasicModal && (
+        <Suspense fallback={null}>
+          <BasicTimetableModal
+            courses={allCourses}
+            myTimetable={myTimetable}
+            collegeMapping={COLLEGE_MAPPING}
+            semester={SEMESTER}
+            initial={{
+              college: COLLEGE_MAPPING[selectedCollege] ? selectedCollege : '',
+              department: COLLEGE_MAPPING[selectedCollege]?.includes(selectedDept) ? selectedDept : '',
+              grade: ['1', '2', '3', '4', '5', '6'].includes(selectedGrade) ? selectedGrade : '',
+            }}
+            assignColors={assignColors}
+            onApply={applyBasicTimetable}
+            onClose={closeBasicModal}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

@@ -50,7 +50,7 @@ function MiniTimetable({ courses }) {
 }
 
 export default function BasicTimetableModal({
-  courses, myTimetable, collegeMapping, semester, initial, assignColors, onApply, onClose,
+  courses, myTimetable, collegeMapping, semester, initial, autoMake, assignColors, onApply, onClose,
 }) {
   const [college, setCollege] = useState(initial.college);
   const [department, setDepartment] = useState(initial.department);
@@ -59,7 +59,6 @@ export default function BasicTimetableModal({
   const [avoidMorning, setAvoidMorning] = useState(false);
   const [freeDays, setFreeDays] = useState([]);
   const [keepCurrent, setKeepCurrent] = useState(true);
-  const [results, setResults] = useState(null);
   const [index, setIndex] = useState(0);
   const dialogRef = useRef(null);
 
@@ -89,6 +88,11 @@ export default function BasicTimetableModal({
   const required = available.filter(item => !item.optional && !item.oneOf);
   const oneOf = available.filter(item => item.oneOf);
   const optional = available.filter(item => item.optional && !item.oneOf);
+
+  // 가입 직후에는 결과부터 보여 준다. 직접 골라야 하는 과목이 있으면 고르는 화면에서 시작한다
+  const [results, setResults] = useState(() => (
+    autoMake && chosen.length > 0 && oneOf.length === 0 ? buildTimetables(chosen, { fixed }) : null
+  ));
 
   const toggle = (list, setList, value) =>
     setList(list.includes(value) ? list.filter(v => v !== value) : [...list, value]);
@@ -246,6 +250,12 @@ export default function BasicTimetableModal({
                 <span aria-live="polite">시간표 {index + 1} / {results.length}</span>
                 <button className="bt-icon-btn" onClick={() => setIndex(i => i + 1)} disabled={index === results.length - 1} aria-label="다음 시간표"><ChevronRight size={20} /></button>
               </div>
+
+              {autoMake && (
+                <p className="bt-auto">
+                  {department} {grade}학년 필수 과목으로 만들었어요. 이미 들은 과목이 있으면 ‘다시 고르기’에서 빼 주세요.
+                </p>
+              )}
 
               {result.dropped.length > 0 && (
                 <p className="bt-warning">시간이 겹쳐서 담지 못했어요: {result.dropped.map(d => d.name).join(', ')}</p>

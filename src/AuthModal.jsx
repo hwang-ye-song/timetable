@@ -1,21 +1,28 @@
 import React, { useState } from 'react';
 import { supabase } from './utils/supabaseClient';
 
-const hashPassword = async (password) => {
-  const encoder = new TextEncoder();
-  const data = encoder.encode(password);
-  const hash = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, '0')).join('');
+// 관리자만 비밀번호를 쓴다. 일반 회원은 아이디만으로 가입하고 로그인한다
+export const ADMIN_USERNAME = '77dptjd';
+
+const TAKEN = '이미 있는 아이디예요. 전에 가입했다면 아래에서 로그인해 주세요. 처음이라면 다른 아이디를 써 주세요.';
+
+// 회원 표는 밖에서 읽을 수 없다. 아이디(관리자는 비밀번호까지)가 맞을 때만 DB 함수가 그 회원을 돌려준다
+const findMember = async (username, password = null) => {
+  const { data, error } = await supabase.rpc('member_login', { p_username: username.trim(), p_password: password });
+  if (error) throw error;
+  return data[0];
 };
 
 export default function AuthModal({ onAuth, collegeMapping = {} }) {
   const [step, setStep] = useState('choice'); // 'choice' | 'login' | 'signup'
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const needsPassword = username.trim().toLowerCase() === ADMIN_USERNAME;
   
   const colleges = Object.keys(collegeMapping);
   const [college, setCollege] = useState('');
   const [department, setDepartment] = useState('');
+  const [grade, setGrade] = useState('');
   
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -31,27 +38,24 @@ export default function AuthModal({ onAuth, collegeMapping = {} }) {
 
   const handleLogin = async (e) => {
     e.preventDefault();
-    if (!username.trim() || !password.trim()) {
-      setError('아이디와 비밀번호를 입력해주세요.');
+    if (!username.trim()) {
+      setError('아이디를 입력해주세요.');
+      return;
+    }
+    if (needsPassword && !password.trim()) {
+      setError('관리자 비밀번호를 입력해주세요.');
       return;
     }
     setLoading(true);
     setError('');
     try {
-      const hash = await hashPassword(password);
-      const { data, error: dbErr } = await supabase
-        .from('app_users')
-        .select('id, username, college, department')
-        .eq('username', username.trim())
-        .eq('password_hash', hash)
-        .single();
-
-      if (dbErr || !data) {
-        setError('아이디 또는 비밀번호가 올바르지 않습니다.');
+      const user = await findMember(username, needsPassword ? password : null);
+      if (!user) {
+        setError(needsPassword ? '비밀번호가 올바르지 않습니다.' : '없는 아이디입니다. 아이디를 확인하거나 회원가입해주세요.');
         return;
       }
-      localStorage.setItem('app_user', JSON.stringify(data));
-      onAuth({ type: 'member', user: data });
+      localStorage.setItem('app_user', JSON.stringify(user));
+      onAuth({ type: 'member', user });
     } catch (err) {
       setError('오류가 발생했습니다. 다시 시도해주세요.');
     } finally {
@@ -61,39 +65,31 @@ export default function AuthModal({ onAuth, collegeMapping = {} }) {
 
   const handleSignup = async (e) => {
     e.preventDefault();
-    if (!username.trim() || !password.trim()) {
-      setError('아이디와 비밀번호를 입력해주세요.');
+    if (!username.trim()) {
+      setError('아이디를 입력해주세요.');
       return;
     }
-    if (!college || !department) {
-      setError('단과대와 학과를 선택해주세요.');
+    if (!college || !department || !grade) {
+      setError('단과대, 학과, 학년을 선택해주세요.');
       return;
     }
     setLoading(true);
     setError('');
     try {
-      const hash = await hashPassword(password);
-      const { data, error: dbErr } = await supabase
-        .from('app_users')
-        .insert([{ 
-          username: username.trim(), 
-          password_hash: hash,
-          college: college,
-          department: department || (collegeMapping[college]?.[0] || '')
-        }])
-        .select('id, username, college, department')
-        .single();
-
-      if (dbErr) {
-        if (dbErr.code === '23505') {
-          setError('이미 사용중인 아이디입니다.');
-        } else {
-          setError('회원가입 실패: ' + dbErr.message);
-        }
+      if (needsPassword) {
+        setError(TAKEN);
         return;
       }
-      localStorage.setItem('app_user', JSON.stringify(data));
-      onAuth({ type: 'member', user: data });
+      const member = { username: username.trim(), college, department, grade: Number(grade) };
+      const { data, error: dbErr } = await supabase.from('app_users').insert([member]).select('id').single();
+
+      if (dbErr) {
+        setError(dbErr.code === '23505' ? TAKEN : '회원가입 실패: ' + dbErr.message);
+        return;
+      }
+      const user = { id: data.id, ...member };
+      localStorage.setItem('app_user', JSON.stringify(user));
+      onAuth({ type: 'member', user, isNew: true });
     } catch (err) {
       setError('오류가 발생했습니다. 다시 시도해주세요.');
     } finally {
@@ -106,6 +102,7 @@ export default function AuthModal({ onAuth, collegeMapping = {} }) {
     background: 'rgba(15, 15, 30, 0.85)',
     backdropFilter: 'blur(8px)',
     display: 'flex', alignItems: 'center', justifyContent: 'center',
+    overflowY: 'auto',
   };
 
   const cardStyle = {
@@ -114,6 +111,7 @@ export default function AuthModal({ onAuth, collegeMapping = {} }) {
     padding: '2.5rem',
     width: '100%',
     maxWidth: '400px',
+    margin: 'auto', // 화면이 낮으면 위가 잘리지 않고 스크롤된다
     boxShadow: '0 25px 60px rgba(0,0,0,0.3)',
     display: 'flex',
     flexDirection: 'column',
@@ -201,17 +199,29 @@ export default function AuthModal({ onAuth, collegeMapping = {} }) {
             style={inputStyle}
             type="text"
             placeholder="아이디"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             value={username}
             onChange={e => setUsername(e.target.value)}
             autoFocus
           />
-          <input
-            style={inputStyle}
-            type="password"
-            placeholder="비밀번호"
-            value={password}
-            onChange={e => setPassword(e.target.value)}
-          />
+          {step === 'login' && needsPassword && (
+            <input
+              style={inputStyle}
+              type="password"
+              placeholder="관리자 비밀번호"
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+            />
+          )}
+          {!(step === 'login' && needsPassword) && (
+            <div style={{ textAlign: 'center', color: '#888', fontSize: '0.8rem', wordBreak: 'keep-all' }}>
+              {step === 'login'
+                ? '비밀번호 없이 아이디만 입력하면 돼요'
+                : '비밀번호는 받지 않아요. 아이디를 아는 사람은 내 시간표를 볼 수 있으니 이름이나 학번은 피해 주세요.'}
+            </div>
+          )}
 
           {step === 'signup' && colleges.length > 0 && (
             <>
@@ -237,11 +247,24 @@ export default function AuthModal({ onAuth, collegeMapping = {} }) {
                   <option key={d} value={d}>{d}</option>
                 ))}
               </select>
+
+              <select
+                style={inputStyle}
+                aria-label="학년"
+                value={grade}
+                onChange={e => setGrade(e.target.value)}
+              >
+                <option value="">학년 선택</option>
+                {['1', '2', '3', '4', '5', '6'].map(g => <option key={g} value={g}>{g}학년</option>)}
+              </select>
+              <div style={{ textAlign: 'center', color: '#888', fontSize: '0.8rem', wordBreak: 'keep-all' }}>
+                가입하면 졸업 필수 과목으로 시간표를 바로 만들어 드려요
+              </div>
             </>
           )}
 
           {error && (
-            <div style={{ color: '#e53935', fontSize: '0.85rem', textAlign: 'center', padding: '0.5rem', background: '#ffebee', borderRadius: '8px' }}>
+            <div style={{ color: '#e53935', fontSize: '0.85rem', textAlign: 'center', wordBreak: 'keep-all', padding: '0.5rem', background: '#ffebee', borderRadius: '8px' }}>
               {error}
             </div>
           )}

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspens
 import { supabase } from './utils/supabaseClient';
 import html2canvas from 'html2canvas';
 import { CalendarPlus } from 'lucide-react';
-import AuthModal from './AuthModal';
+import AuthModal, { ADMIN_USERNAME } from './AuthModal';
 import AdminModal from './AdminModal';
 import './index.css';
 
@@ -229,6 +229,8 @@ function App() {
   const [authInfo, setAuthInfo] = useState(null); // null = 선택 전, { type: 'guest'|'member', user } 
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [showBasicModal, setShowBasicModal] = useState(false);
+  const [newMember, setNewMember] = useState(null); // 방금 가입한 회원. 과목을 다 불러오면 기본 시간표를 바로 만든다
+  const [basicStart, setBasicStart] = useState(null); // 가입 정보로 자동으로 만들 때의 단과대·학과·학년
   const [mobilePreviewCourse, setMobilePreviewCourse] = useState(null);
   const [capturedImageUrl, setCapturedImageUrl] = useState(null);
   const timetableRef = useRef(null);
@@ -607,6 +609,25 @@ function App() {
 
   const closeBasicModal = useCallback(() => setShowBasicModal(false), []);
 
+  const openBasicModal = (start = null) => {
+    setBasicStart(start);
+    setShowBasicModal(true);
+  };
+
+  const handleAuth = (info) => {
+    setAuthInfo(info);
+    if (info.isNew) setNewMember(info.user);
+  };
+
+  useEffect(() => {
+    if (!newMember || loading) return;
+    setNewMember(null);
+    // 비회원으로 담아 둔 과목이나 공유받은 시간표가 있으면 건드리지 않는다
+    if (myTimetable.length === 0 && allCourses.length > 0) {
+      openBasicModal({ college: newMember.college, department: newMember.department, grade: String(newMember.grade) });
+    }
+  }, [newMember, loading, myTimetable, allCourses]);
+
   const applyBasicTimetable = (courses, keepCurrent) => {
     const next = assignColors(keepCurrent ? myTimetable : [], courses);
     const before = new Set(myTimetable.map(c => c.id));
@@ -809,7 +830,16 @@ function App() {
 
   const deleteSavedTimetable = async (id) => {
     if (!confirm('저장된 시간표를 삭제하시겠습니까?')) return;
-    await supabase.from('timetables').delete().eq('id', id);
+    // DB가 주인인지 확인하고 지운다. 관리자는 아이디가 공개돼 있어 비밀번호까지 확인한다
+    const { username } = authInfo.user;
+    const isAdmin = username === ADMIN_USERNAME;
+    const password = isAdmin ? prompt('관리자 비밀번호를 입력해주세요.') : null;
+    if (isAdmin && !password) return;
+    const { data: deleted } = await supabase.rpc('delete_timetable', { p_id: id, p_username: username, p_password: password });
+    if (!deleted) {
+      alert('시간표를 삭제하지 못했습니다. 다시 시도해주세요.');
+      return;
+    }
     setSavedTimetables(prev => prev.filter(t => t.id !== id));
   };
 
@@ -1089,7 +1119,7 @@ function App() {
 
   return (
     <>
-      {!authInfo && <AuthModal onAuth={setAuthInfo} collegeMapping={COLLEGE_MAPPING} />}
+      {!authInfo && <AuthModal onAuth={handleAuth} collegeMapping={COLLEGE_MAPPING} />}
       <div className={`layout-container tab-${mobileTab}`}>
 
         {/* 상단 로그인 정보 통합 (아래 header-btn-group으로 이동됨) */}
@@ -1171,7 +1201,7 @@ function App() {
                     {authInfo.type === 'member' ? `👤 ${authInfo.user.username}${isMobileView ? '' : ' 님'}` : '👤 비회원'}
                   </span>
                   <div style={{ display: 'flex', gap: '4px' }}>
-                    {authInfo.type === 'member' && authInfo.user?.username === '77dptjd' && (
+                    {authInfo.type === 'member' && authInfo.user?.username === ADMIN_USERNAME && (
                       <button 
                         className="auth-action-btn"
                         onClick={() => setShowAdminModal(true)}
@@ -1203,7 +1233,7 @@ function App() {
               )}
               <button
                 className="header-action-btn"
-                onClick={() => setShowBasicModal(true)}
+                onClick={() => openBasicModal()}
                 disabled={loading}
                 aria-label="기본 시간표 만들기"
                 title="졸업 필수 과목으로 시간표 만들기"
@@ -1563,10 +1593,11 @@ function App() {
             myTimetable={myTimetable}
             collegeMapping={COLLEGE_MAPPING}
             semester={SEMESTER}
-            initial={{
+            autoMake={Boolean(basicStart)}
+            initial={basicStart || {
               college: COLLEGE_MAPPING[selectedCollege] ? selectedCollege : '',
               department: COLLEGE_MAPPING[selectedCollege]?.includes(selectedDept) ? selectedDept : '',
-              grade: ['1', '2', '3', '4', '5', '6'].includes(selectedGrade) ? selectedGrade : '',
+              grade: ['1', '2', '3', '4', '5', '6'].includes(selectedGrade) ? selectedGrade : String(authInfo?.user?.grade || ''),
             }}
             assignColors={assignColors}
             onApply={applyBasicTimetable}

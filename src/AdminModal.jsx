@@ -2,11 +2,24 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from './utils/supabaseClient';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 
+const OPEN_DAY = '2026-07-18'; // 첫 기록이 있는 날
+
+// DB는 한 번에 1000줄까지만 주므로 나눠서 모두 받는다
+const fetchAll = async (query) => {
+  const rows = [];
+  while (true) {
+    const { data, error } = await query.range(rows.length, rows.length + 999);
+    if (error) throw error;
+    rows.push(...data);
+    if (data.length < 1000) return rows;
+  }
+};
+
 export default function AdminModal({ onClose }) {
   const [stats, setStats] = useState({ totalVisits: 0, todayVisits: 0, yesterdayVisits: 0, totalUsers: 0 });
   const [chartData, setChartData] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [period, setPeriod] = useState('specific'); // 'specific', 'week', 'month', 'all'
+  const [period, setPeriod] = useState('specific'); // 'specific', 'range', 'week', 'month', 'all'
   const [showVisitors, setShowVisitors] = useState(true);
   const [showUsers, setShowUsers] = useState(true);
   
@@ -32,14 +45,17 @@ export default function AdminModal({ onClose }) {
     return new Date(Date.UTC(kst.year, kst.month, kst.date, -9, 0, 0, 0));
   };
 
-  const getTodayString = () => {
-    const kst = getKstComponents();
+  const getDateString = (dateVal) => {
+    const kst = getKstComponents(dateVal);
     return `${kst.year}-${String(kst.month + 1).padStart(2, '0')}-${String(kst.date).padStart(2, '0')}`;
   };
 
-  const [selectedDate, setSelectedDate] = useState(getTodayString());
+  const [selectedDate, setSelectedDate] = useState(getDateString());
+  const [rangeStart, setRangeStart] = useState(getDateString(Date.now() - 6 * 24 * 60 * 60 * 1000));
+  const [rangeEnd, setRangeEnd] = useState(getDateString());
 
   useEffect(() => {
+    let stale = false; // 날짜를 빨리 바꿨을 때 늦게 도착한 옛 결과를 버린다
     const fetchStats = async () => {
       setLoading(true);
       try {
@@ -53,9 +69,10 @@ export default function AdminModal({ onClose }) {
           supabase.from('visits').select('*', { count: 'exact', head: true }),
           supabase.from('visits').select('*', { count: 'exact', head: true }).gte('visited_at', today.toISOString()),
           supabase.from('visits').select('*', { count: 'exact', head: true }).gte('visited_at', yesterday.toISOString()).lt('visited_at', today.toISOString()),
-          supabase.from('app_users').select('*', { count: 'exact', head: true })
+          supabase.from('app_users').select('id', { count: 'exact', head: true })
         ]);
 
+        if (stale) return;
         setStats({ 
           totalVisits: totalVisitsRes.count || 0, 
           todayVisits: todayVisitsRes.count || 0, 
@@ -64,8 +81,15 @@ export default function AdminModal({ onClose }) {
         });
 
         // 2. 그래프용 데이터 패칭 (period에 따라 다름)
-        let vQuery = supabase.from('visits').select('visited_at').not('visited_at', 'is', null);
-        let uQuery = supabase.from('app_users').select('created_at').not('created_at', 'is', null);
+        let vQuery = supabase.from('visits').select('visited_at').not('visited_at', 'is', null).order('visited_at').order('id');
+        let uQuery = supabase.from('app_users').select('created_at').not('created_at', 'is', null).order('created_at').order('id');
+
+        // 날짜를 치는 중이거나 비워 두어도 기록이 있는 기간 안에서만 그리고, 거꾸로 골라도 되게 정렬한다
+        const todayString = getDateString();
+        const clampDay = (day) => (day < OPEN_DAY ? OPEN_DAY : day > todayString ? todayString : day);
+        const [rangeFrom, rangeTo] = [clampDay(rangeStart), clampDay(rangeEnd || todayString)]
+          .sort()
+          .map(day => new Date(`${day}T00:00:00+09:00`));
 
         if (period === 'specific') {
           const [y, m, d] = selectedDate.split('-').map(Number);
@@ -74,6 +98,10 @@ export default function AdminModal({ onClose }) {
 
           vQuery = vQuery.gte('visited_at', targetDay.toISOString()).lt('visited_at', nextDay.toISOString());
           uQuery = uQuery.gte('created_at', targetDay.toISOString()).lt('created_at', nextDay.toISOString());
+        } else if (period === 'range') {
+          const nextDay = new Date(rangeTo.getTime() + 24 * 60 * 60 * 1000);
+          vQuery = vQuery.gte('visited_at', rangeFrom.toISOString()).lt('visited_at', nextDay.toISOString());
+          uQuery = uQuery.gte('created_at', rangeFrom.toISOString()).lt('created_at', nextDay.toISOString());
         } else if (period === 'week') {
           const weekAgo = new Date(today.getTime() - 6 * 24 * 60 * 60 * 1000);
           vQuery = vQuery.gte('visited_at', weekAgo.toISOString());
@@ -85,10 +113,10 @@ export default function AdminModal({ onClose }) {
         }
 
         // 실패해도 다른 그래프는 그리도록 allSettled 사용
-        const [vRes, uRes] = await Promise.allSettled([vQuery, uQuery]);
+        const [vRes, uRes] = await Promise.allSettled([fetchAll(vQuery), fetchAll(uQuery)]);
         
-        const vData = vRes.status === 'fulfilled' && vRes.value.data ? vRes.value.data : [];
-        const uData = uRes.status === 'fulfilled' && uRes.value.data ? uRes.value.data : [];
+        const vData = vRes.status === 'fulfilled' ? vRes.value : [];
+        const uData = uRes.status === 'fulfilled' ? uRes.value : [];
 
         // 3. 차트 데이터 가공
         let finalChartData = [];
@@ -113,9 +141,15 @@ export default function AdminModal({ onClose }) {
             }));
         } else {
           const map = new Map();
+          const getDayLabel = (dateVal) => getDateString(dateVal).slice(2).replace(/-/g, '/');
           if (period === 'specific') {
             for(let i=0; i<24; i++) {
               const key = `${String(i).padStart(2, '0')}시`;
+              map.set(key, { name: key, 방문자: 0, 가입자: 0 });
+            }
+          } else if (period === 'range') {
+            for (let time = rangeFrom.getTime(); time <= rangeTo.getTime(); time += 24 * 60 * 60 * 1000) {
+              const key = getDayLabel(time);
               map.set(key, { name: key, 방문자: 0, 가입자: 0 });
             }
           } else if (period === 'week') {
@@ -138,6 +172,7 @@ export default function AdminModal({ onClose }) {
             if (!isoString) return '';
             const kst = getKstComponents(isoString);
             if (period === 'specific') return `${String(kst.hours).padStart(2, '0')}시`;
+            if (period === 'range') return getDayLabel(isoString);
             if (period === 'week' || period === 'month') return `${kst.month + 1}/${kst.date}`;
             return '';
           };
@@ -154,15 +189,19 @@ export default function AdminModal({ onClose }) {
           finalChartData = Array.from(map.values());
         }
 
+        if (stale) return;
         setChartData(finalChartData);
       } catch (err) {
         console.error("Admin dashboard error", err);
       } finally {
-        setLoading(false);
+        if (!stale) setLoading(false);
       }
     };
     fetchStats();
-  }, [period, selectedDate]);
+    return () => { stale = true; };
+  }, [period, selectedDate, rangeStart, rangeEnd]);
+
+  const dateInputStyle = { padding: '0.35rem 0.5rem', borderRadius: '4px', border: '1px solid #d1d8e0', fontSize: '0.85rem', outline: 'none', cursor: 'pointer', fontFamily: 'inherit' };
 
   return (
     <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.6)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
@@ -200,7 +239,7 @@ export default function AdminModal({ onClose }) {
         <div style={{ backgroundColor: 'white', border: '1px solid #e2e5e8', borderRadius: '6px', padding: '1rem', display: 'flex', flexDirection: 'column', flex: 1, minHeight: '350px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
             <h3 style={{ margin: 0, fontSize: '1rem', color: '#555' }}>방문자 추이</h3>
-            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
               
               <div style={{ display: 'flex', gap: '0.5rem', marginRight: '1rem' }}>
                 <label style={{ display: 'flex', alignItems: 'center', fontSize: '0.85rem', cursor: 'pointer', color: '#555' }}>
@@ -218,8 +257,15 @@ export default function AdminModal({ onClose }) {
                   type="date" 
                   value={selectedDate}
                   onChange={(e) => setSelectedDate(e.target.value)}
-                  style={{ padding: '0.35rem 0.5rem', borderRadius: '4px', border: '1px solid #d1d8e0', fontSize: '0.85rem', outline: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
+                  style={dateInputStyle}
                 />
+              )}
+              {period === 'range' && (
+                <span className="admin-range">
+                  <input type="date" aria-label="시작일" min={OPEN_DAY} max={getDateString()} value={rangeStart} onChange={(e) => setRangeStart(e.target.value)} style={{ ...dateInputStyle, order: 0 }} />
+                  ~
+                  <input type="date" aria-label="종료일" min={OPEN_DAY} max={getDateString()} value={rangeEnd} onChange={(e) => setRangeEnd(e.target.value)} style={{ ...dateInputStyle, order: 0 }} />
+                </span>
               )}
               <select 
                 value={period} 
@@ -227,6 +273,7 @@ export default function AdminModal({ onClose }) {
                 style={{ padding: '0.4rem 0.5rem', borderRadius: '4px', border: '1px solid #d1d8e0', fontSize: '0.85rem', outline: 'none', cursor: 'pointer' }}
               >
                 <option value="specific">특정 날짜 (24시간)</option>
+                <option value="range">기간 선택</option>
                 <option value="week">최근 7일</option>
                 <option value="month">최근 30일</option>
                 <option value="all">전체 누적</option>

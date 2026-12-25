@@ -452,7 +452,9 @@ button, input, select, .course-block, .timetable-cell { transition: background-c
 .layout-container > div[style*="z-index: 9999"] .recharts-cartesian-axis-tick-value { fill: var(--ink-3); }
 .layout-container > div[style*="z-index: 9999"] .recharts-legend-item-text { color: var(--ink-2) !important; }
 .layout-container > div[style*="z-index: 9999"] .recharts-default-tooltip { border: 1px solid var(--pop-line) !important; background: var(--pop) !important; box-shadow: var(--pop-shadow) !important; }
+.admin-range { display: flex; align-items: center; gap: 6px; color: var(--ink-3); }
 @media (max-width: 600px) {
+  .admin-range { order: 2; flex: 1 1 100%; }
   .layout-container > div[style*="z-index: 9999"] { padding: 12px !important; }
   .layout-container > div[style*="z-index: 9999"] > div { padding: 20px 14px 14px !important; }
   .layout-container > div[style*="z-index: 9999"] > div > h2 + div { flex-wrap: wrap; gap: 16px 0; }
@@ -617,6 +619,7 @@ button, input, select, .course-block, .timetable-cell { transition: background-c
 .bt-foot .bt-secondary:hover { background: var(--btn-hover); }
 
 .bt-pager { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 10px; font-size: 14.5px; font-weight: var(--w-semi); font-variant-numeric: tabular-nums; }
+.bt-auto { margin-bottom: 12px; color: var(--ink-3); font-size: 13px; line-height: 1.6; text-align: center; word-break: keep-all; text-wrap: balance; }
 .bt-warning { margin-bottom: 12px; padding: 11px 14px; border-radius: var(--r-chip); background: var(--c7); color: var(--t7); font-size: 13.5px; font-weight: 500; line-height: 1.5; word-break: keep-all; }
 .bt-grid { display: grid; grid-template-columns: 28px repeat(5, minmax(0, 1fr)); overflow: hidden; border: 1px solid var(--grid-line); border-radius: var(--r-grid); background: var(--cell); }
 .bt-hours { position: relative; margin-top: 28px; }

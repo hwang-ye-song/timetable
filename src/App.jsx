@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspens
 import { supabase } from './utils/supabaseClient';
 import html2canvas from 'html2canvas';
 import { CalendarPlus } from 'lucide-react';
-import AuthModal, { ADMIN_USERNAME } from './AuthModal';
+import AuthModal, { ADMIN_USERNAMES } from './AuthModal';
 import AdminModal from './AdminModal';
 import './index.css';
 
@@ -832,7 +832,7 @@ function App() {
     if (!confirm('저장된 시간표를 삭제하시겠습니까?')) return;
     // DB가 주인인지 확인하고 지운다. 관리자는 아이디가 공개돼 있어 비밀번호까지 확인한다
     const { username } = authInfo.user;
-    const isAdmin = username === ADMIN_USERNAME;
+    const isAdmin = ADMIN_USERNAMES.includes(username);
     const password = isAdmin ? prompt('관리자 비밀번호를 입력해주세요.') : null;
     if (isAdmin && !password) return;
     const { data: deleted } = await supabase.rpc('delete_timetable', { p_id: id, p_username: username, p_password: password });
@@ -1201,7 +1201,7 @@ function App() {
                     {authInfo.type === 'member' ? `👤 ${authInfo.user.username}${isMobileView ? '' : ' 님'}` : '👤 비회원'}
                   </span>
                   <div style={{ display: 'flex', gap: '4px' }}>
-                    {authInfo.type === 'member' && authInfo.user?.username === ADMIN_USERNAME && (
+                    {authInfo.type === 'member' && ADMIN_USERNAMES.includes(authInfo.user?.username) && (
                       <button 
                         className="auth-action-btn"
                         onClick={() => setShowAdminModal(true)}

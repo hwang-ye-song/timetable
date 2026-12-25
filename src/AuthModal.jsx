@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { supabase } from './utils/supabaseClient';
 
 // 관리자만 비밀번호를 쓴다. 일반 회원은 아이디만으로 가입하고 로그인한다
-export const ADMIN_USERNAME = '77dptjd';
+export const ADMIN_USERNAMES = ['77dptjd', 'admin'];
 
 const TAKEN = '이미 있는 아이디예요. 전에 가입했다면 아래에서 로그인해 주세요. 처음이라면 다른 아이디를 써 주세요.';
 
@@ -17,7 +17,7 @@ export default function AuthModal({ onAuth, collegeMapping = {} }) {
   const [step, setStep] = useState('choice'); // 'choice' | 'login' | 'signup'
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const needsPassword = username.trim().toLowerCase() === ADMIN_USERNAME;
+  const needsPassword = ADMIN_USERNAMES.includes(username.trim().toLowerCase());
   
   const colleges = Object.keys(collegeMapping);
   const [college, setCollege] = useState('');

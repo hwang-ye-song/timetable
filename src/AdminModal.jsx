@@ -1,24 +1,15 @@
 import React, { useState, useEffect } from 'react';
-import { supabase } from './utils/supabaseClient';
+import { fetchAll, supabase } from './utils/supabaseClient';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 
 const OPEN_DAY = '2026-07-18'; // 첫 기록이 있는 날
 
-// DB는 한 번에 1000줄까지만 주므로 나눠서 모두 받는다
-const fetchAll = async (query) => {
-  const rows = [];
-  while (true) {
-    const { data, error } = await query.range(rows.length, rows.length + 999);
-    if (error) throw error;
-    rows.push(...data);
-    if (data.length < 1000) return rows;
-  }
-};
-
 export default function AdminModal({ onClose }) {
-  const [stats, setStats] = useState({ totalVisits: 0, todayVisits: 0, yesterdayVisits: 0, totalUsers: 0 });
+  const [stats, setStats] = useState({}); // 못 불러온 수는 null
   const [chartData, setChartData] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false); // 하나라도 못 불러왔으면 0명으로 보이지 않게 알린다
+  const [loadCount, setLoadCount] = useState(0); // '다시 불러오기'를 누른 횟수
   const [period, setPeriod] = useState('specific'); // 'specific', 'range', 'week', 'month', 'all'
   const [showVisitors, setShowVisitors] = useState(true);
   const [showUsers, setShowUsers] = useState(true);
@@ -58,6 +49,7 @@ export default function AdminModal({ onClose }) {
     let stale = false; // 날짜를 빨리 바꿨을 때 늦게 도착한 옛 결과를 버린다
     const fetchStats = async () => {
       setLoading(true);
+      setFailed(false);
       try {
         const today = getKstMidnightUTC();
         const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000);
@@ -74,11 +66,12 @@ export default function AdminModal({ onClose }) {
 
         if (stale) return;
         setStats({ 
-          totalVisits: totalVisitsRes.count || 0, 
-          todayVisits: todayVisitsRes.count || 0, 
-          yesterdayVisits: yesterdayVisitsRes.count || 0, 
-          totalUsers: totalUsersRes.count || 0 
+          totalVisits: totalVisitsRes.count, 
+          todayVisits: todayVisitsRes.count, 
+          yesterdayVisits: yesterdayVisitsRes.count, 
+          totalUsers: totalUsersRes.count 
         });
+        const isCountMissing = [totalVisitsRes, todayVisitsRes, yesterdayVisitsRes, totalUsersRes].some(res => res.count === null);
 
         // 2. 그래프용 데이터 패칭 (period에 따라 다름)
         let vQuery = supabase.from('visits').select('visited_at').not('visited_at', 'is', null).order('visited_at').order('id');
@@ -92,8 +85,7 @@ export default function AdminModal({ onClose }) {
           .map(day => new Date(`${day}T00:00:00+09:00`));
 
         if (period === 'specific') {
-          const [y, m, d] = selectedDate.split('-').map(Number);
-          const targetDay = new Date(Date.UTC(y, m - 1, d, -9, 0, 0, 0));
+          const targetDay = new Date(`${clampDay(selectedDate || todayString)}T00:00:00+09:00`);
           const nextDay = new Date(targetDay.getTime() + 24 * 60 * 60 * 1000);
 
           vQuery = vQuery.gte('visited_at', targetDay.toISOString()).lt('visited_at', nextDay.toISOString());
@@ -113,7 +105,7 @@ export default function AdminModal({ onClose }) {
         }
 
         // 실패해도 다른 그래프는 그리도록 allSettled 사용
-        const [vRes, uRes] = await Promise.allSettled([fetchAll(vQuery), fetchAll(uQuery)]);
+        const [vRes, uRes] = await Promise.allSettled([fetchAll(() => vQuery), fetchAll(() => uQuery)]);
         
         const vData = vRes.status === 'fulfilled' ? vRes.value : [];
         const uData = uRes.status === 'fulfilled' ? uRes.value : [];
@@ -191,15 +183,17 @@ export default function AdminModal({ onClose }) {
 
         if (stale) return;
         setChartData(finalChartData);
+        setFailed(isCountMissing || vRes.status === 'rejected' || uRes.status === 'rejected');
       } catch (err) {
         console.error("Admin dashboard error", err);
+        if (!stale) setFailed(true);
       } finally {
         if (!stale) setLoading(false);
       }
     };
     fetchStats();
     return () => { stale = true; };
-  }, [period, selectedDate, rangeStart, rangeEnd]);
+  }, [period, selectedDate, rangeStart, rangeEnd, loadCount]);
 
   const dateInputStyle = { padding: '0.35rem 0.5rem', borderRadius: '4px', border: '1px solid #d1d8e0', fontSize: '0.85rem', outline: 'none', cursor: 'pointer', fontFamily: 'inherit' };
 
@@ -212,26 +206,33 @@ export default function AdminModal({ onClose }) {
           통계 대시보드
         </h2>
 
+        {failed && (
+          <p className="bt-warning" style={{ margin: 0 }}>
+            일부 통계를 불러오지 못했어요. 그래프가 실제보다 적게 보일 수 있어요.{' '}
+            <button onClick={() => setLoadCount(n => n + 1)} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontWeight: 'bold', textDecoration: 'underline' }}>다시 불러오기</button>
+          </p>
+        )}
+
         {/* 상단 통계 수치 (티스토리 UI 스타일) */}
         <div style={{ display: 'flex', backgroundColor: 'white', border: '1px solid #e2e5e8', borderRadius: '6px', padding: '1.5rem', alignItems: 'center', overflowX: 'auto', marginTop: '0.5rem' }}>
           <div style={{ flex: 1, padding: '0 1rem', minWidth: '90px' }}>
             <div style={{ fontSize: '0.8rem', color: '#777', marginBottom: '0.8rem' }}>오늘 방문자</div>
-            <div style={{ fontSize: '1.8rem', fontWeight: '500', color: '#222' }}>{stats.todayVisits.toLocaleString()}</div>
+            <div style={{ fontSize: '1.8rem', fontWeight: '500', color: '#222' }}>{stats.todayVisits?.toLocaleString() ?? '-'}</div>
           </div>
           <div style={{ width: '1px', height: '50px', backgroundColor: '#e2e5e8' }}></div>
           <div style={{ flex: 1, padding: '0 1rem', minWidth: '90px' }}>
             <div style={{ fontSize: '0.8rem', color: '#777', marginBottom: '0.8rem' }}>어제 방문자</div>
-            <div style={{ fontSize: '1.8rem', fontWeight: '500', color: '#222' }}>{stats.yesterdayVisits.toLocaleString()}</div>
+            <div style={{ fontSize: '1.8rem', fontWeight: '500', color: '#222' }}>{stats.yesterdayVisits?.toLocaleString() ?? '-'}</div>
           </div>
           <div style={{ width: '1px', height: '50px', backgroundColor: '#e2e5e8' }}></div>
           <div style={{ flex: 1, padding: '0 1rem', minWidth: '90px' }}>
             <div style={{ fontSize: '0.8rem', color: '#777', marginBottom: '0.8rem' }}>누적 방문자</div>
-            <div style={{ fontSize: '1.8rem', fontWeight: '500', color: '#222' }}>{stats.totalVisits.toLocaleString()}</div>
+            <div style={{ fontSize: '1.8rem', fontWeight: '500', color: '#222' }}>{stats.totalVisits?.toLocaleString() ?? '-'}</div>
           </div>
           <div style={{ width: '1px', height: '50px', backgroundColor: '#e2e5e8' }}></div>
           <div style={{ flex: 1, padding: '0 1rem', minWidth: '90px' }}>
             <div style={{ fontSize: '0.8rem', color: '#777', marginBottom: '0.8rem' }}>가입 유저</div>
-            <div style={{ fontSize: '1.8rem', fontWeight: '500', color: '#222' }}>{stats.totalUsers.toLocaleString()}</div>
+            <div style={{ fontSize: '1.8rem', fontWeight: '500', color: '#222' }}>{stats.totalUsers?.toLocaleString() ?? '-'}</div>
           </div>
         </div>
 

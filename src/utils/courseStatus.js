@@ -13,20 +13,26 @@ const TIMINGS = {
 };
 const ORDER = Object.keys(TIMINGS);
 const UNKNOWN = { rank: 1, text: '언제 신청할 수 있는지 확인하지 못했어요. 수강편람에서 확인해 주세요.' };
-const EVERYONE = 'ERICA 대학'; // 학과를 가리지 않고 학년만 보는 수업
+export const EVERYONE = 'ERICA 대학'; // 학과를 가리지 않는 수업
 const MAIN = ['주전공', '주전공+다중전공', '전체'];
 const DOUBLE = ['다중전공', '주전공+다중전공', '전체'];
 
 // 학년별 인원을 나누지 않은 수업(학과가 한꺼번에 넣어 주는 수업)은 언제 신청하는지 알 수 없다
 const hasGradeSeats = (section) => [1, 2, 3, 4].some(n => section[`seats_${n}`] > 0);
 
-const timingOf = (section, { department, grade, doubleMajor }) => {
+// 이 학생이 신청할 때 쓰는 학년. 약학과 5·6학년 과목은 학교 자료에 3·4학년으로 들어 있다
+const gradesOf = ({ department, grade }) => (department === '약학과' && grade > 4 ? [grade - 2, 5] : [Math.min(grade, 5)]);
+const seatOf = (grade) => `seats_${Math.min(grade, 4)}`;
+
+const timingOf = (section, student) => {
   if (section.foreign_only) return 'foreign';
+  const { department, doubleMajor } = student;
+  const grades = gradesOf(student);
   const allows = (dept, types) => section.rules.some(r =>
-    [dept, EVERYONE].includes(r.department) && types.includes(r.major_type) && r.grades.includes(Math.min(grade, 5)));
+    [dept, EVERYONE].includes(r.department) && types.includes(r.major_type) && grades.some(g => r.grades.includes(g)));
   const allowed = !section.restricted || allows(department, MAIN) || (doubleMajor && allows(doubleMajor, DOUBLE));
 
-  if (allowed && section[`seats_${Math.min(grade, 4)}`] > 0) return 'grade';
+  if (allowed && grades.some(g => section[seatOf(g)] > 0)) return 'grade';
   // 다전공 신청일에는 이수제한이 풀리고, 수업을 연 학과의 다전공생이 다전공 자리를 잡는다
   if (doubleMajor && section.departments.includes(doubleMajor) && section.seats_double > 0) return 'double';
   if (allowed) return hasGradeSeats(section) ? 'all' : undefined;
@@ -35,9 +41,11 @@ const timingOf = (section, { department, grade, doubleMajor }) => {
 };
 
 // 다전공 정원은 다전공생에게만 보여 준다
-const seatText = (list, { grade, doubleMajor }) => [
+const seatText = (list, { department, grade, doubleMajor }) => [
   ['전체', 'seats_total'],
-  ...(grade && list.some(hasGradeSeats) ? [[grade >= 4 ? '4·5학년' : `${grade}학년`, `seats_${Math.min(grade, 4)}`]] : []),
+  ...(grade && list.some(hasGradeSeats)
+    ? [[grade >= 4 && department !== '약학과' ? '4·5학년' : `${grade}학년`, seatOf(gradesOf({ department, grade })[0])]]
+    : []),
   ...(doubleMajor ? [['다전공', 'seats_double']] : []),
 ].map(([label, key]) => `${label} ${list.reduce((sum, section) => sum + section[key], 0)}명`).join(' · ');
 

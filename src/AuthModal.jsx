@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { supabase } from './utils/supabaseClient';
+import { writeStore } from './utils/storage';
 
 // 관리자만 비밀번호를 쓴다. 일반 회원은 아이디만으로 가입하고 로그인한다
 export const ADMIN_USERNAMES = ['77dptjd', 'admin'];
@@ -29,12 +30,12 @@ export default function AuthModal({ onAuth, collegeMapping = {} }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const handleGuest = async () => {
-    // 비회원 접속 기록
-    await supabase.from('visits').insert([{
+  const handleGuest = () => {
+    // 비회원 접속 기록. 기록이 늦거나 실패해도 바로 들어간다
+    supabase.from('visits').insert([{
       user_agent: navigator.userAgent,
       referrer: document.referrer || ''
-    }]);
+    }]).then(() => {});
     onAuth({ type: 'guest' });
   };
 
@@ -56,7 +57,7 @@ export default function AuthModal({ onAuth, collegeMapping = {} }) {
         setError(needsPassword ? '비밀번호가 올바르지 않습니다.' : '없는 아이디입니다. 아이디를 확인하거나 회원가입해주세요.');
         return;
       }
-      localStorage.setItem('app_user', JSON.stringify(user));
+      writeStore('app_user', JSON.stringify(user));
       onAuth({ type: 'member', user });
     } catch (err) {
       setError('오류가 발생했습니다. 다시 시도해주세요.');
@@ -94,7 +95,7 @@ export default function AuthModal({ onAuth, collegeMapping = {} }) {
         return;
       }
       const user = { id: data.id, ...member };
-      localStorage.setItem('app_user', JSON.stringify(user));
+      writeStore('app_user', JSON.stringify(user));
       onAuth({ type: 'member', user, isNew: true });
     } catch (err) {
       setError('오류가 발생했습니다. 다시 시도해주세요.');
@@ -284,7 +285,7 @@ export default function AuthModal({ onAuth, collegeMapping = {} }) {
                 </select>
               )}
               <div style={{ textAlign: 'center', color: '#888', fontSize: '0.8rem', wordBreak: 'keep-all' }}>
-                가입하면 졸업 필수 과목으로 시간표를 바로 만들어 드려요
+                가입하면 우리 학과 기본 수업으로 시간표를 바로 만들어 드려요
               </div>
             </>
           )}

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="ko">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -7,7 +7,9 @@
     <title>-</title>
     <script>
       // 화면이 그려지기 전에 라이트/다크 모드를 정해서 깜빡이지 않게 한다
-      document.documentElement.dataset.theme = localStorage.getItem('theme')
+      let theme;
+      try { theme = localStorage.getItem('theme'); } catch { /* 저장 공간을 막아 둔 브라우저 */ }
+      document.documentElement.dataset.theme = theme
         || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
     </script>
   </head>

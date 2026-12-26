@@ -272,7 +272,7 @@ button, input, select, .course-block, .timetable-cell { transition: background-c
 .header-folder-btn { height: 30px; padding: 0 11px !important; border-radius: var(--r-chip) !important; }
 .header-action-btn.btn-primary { border-color: transparent !important; background: var(--primary) !important; color: var(--on-primary) !important; box-shadow: var(--primary-shadow); }
 .header-action-btn.btn-primary:hover { background: var(--primary-hover) !important; }
-.header-action-btn:disabled { opacity: .55; cursor: default; }
+.header-action-btn:disabled, .header-folder-btn:disabled { opacity: .55; cursor: default; }
 .auth-username-text { overflow: hidden; color: var(--ink-3) !important; font-size: 13.5px !important; font-weight: 500 !important; line-height: 1.25 !important; text-overflow: ellipsis; white-space: nowrap; }
 .auth-action-btn { padding: 0 9px !important; border-color: transparent !important; background: transparent !important; color: var(--ink-3) !important; font-weight: 500 !important; }
 .auth-action-btn:hover { background: var(--btn-hover) !important; color: var(--ink) !important; }
@@ -346,7 +346,9 @@ button, input, select, .course-block, .timetable-cell { transition: background-c
 .special-courses-container { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: -1px; padding: 11px 14px !important; border-top: 1px solid var(--grid-line) !important; background: var(--gutter) !important; }
 .special-course-header { color: var(--ink-3) !important; font-size: 12.5px !important; font-weight: 500 !important; }
 .special-courses-container > div { margin-top: 0 !important; }
+.cyber-limit { flex-basis: 100%; order: -1; margin-bottom: 0; } /* 교양 사이버 강의를 두 개 넘게 담았을 때 */
 .special-course-tag { gap: 4px !important; padding: 4px 5px 4px 11px !important; border-radius: var(--r-chip) !important; background-color: var(--c) !important; color: var(--t) !important; box-shadow: none !important; font-size: 13px !important; font-weight: var(--w-bold) !important; }
+.special-course-text small { margin-left: 5px; font-size: 12px; font-weight: 500; }
 .special-course-remove { width: 22px !important; height: 22px !important; border-radius: 6px !important; background: transparent !important; color: inherit !important; }
 .special-course-remove:hover { background: rgba(0, 0, 0, .1) !important; }
 
@@ -594,8 +596,8 @@ button, input, select, .course-block, .timetable-cell { transition: background-c
 .bt-dialog { display: flex; flex-direction: column; width: 100%; max-width: 560px; max-height: 100%; overflow: hidden; border: 1px solid var(--pop-line); border-radius: var(--r-dialog); background: var(--pop); color: var(--ink); box-shadow: var(--pop-shadow); }
 .bt-dialog:focus { outline: 0 !important; }
 .bt-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 24px 20px 16px 26px; }
-.bt-head h2 { font-size: 21px; font-weight: var(--w-bold); letter-spacing: -0.03em; }
-.bt-head p { margin-top: 4px; color: var(--ink-3); font-size: 14px; }
+.bt-head h2 { font-size: 21px; font-weight: var(--w-bold); letter-spacing: -0.03em; word-break: keep-all; }
+.bt-head p { margin-top: 4px; color: var(--ink-3); font-size: 14px; word-break: keep-all; }
 .bt-icon-btn { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 38px; height: 38px; border: 0; border-radius: var(--r-chip); background: transparent; color: var(--ink-2); }
 .bt-icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 .bt-icon-btn:disabled { opacity: .3; cursor: default; }
@@ -617,13 +619,18 @@ button, input, select, .course-block, .timetable-cell { transition: background-c
 .bt-courses label.is-fixed { cursor: default; color: var(--ink-3); }
 .bt-dialog input[type="checkbox"] { flex-shrink: 0; width: 18px; height: 18px; accent-color: var(--primary); }
 .bt-name { flex: 1; min-width: 0; font-size: 14.5px; font-weight: var(--w-semi); overflow-wrap: anywhere; }
-.bt-type { flex-shrink: 0; padding: 3px 8px; border-radius: 6px; background: var(--chip); color: var(--chip-ink); font-size: 12px; font-weight: var(--w-semi); }
+.bt-name small { display: block; margin-top: 2px; color: var(--ink-3); font-size: 12.5px; font-weight: 500; line-height: 1.5; word-break: keep-all; }
+.bt-name .bt-clash { color: var(--accent); }
+.bt-type { flex-shrink: 0; padding: 3px 8px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--field-line); color: var(--ink-2); font-size: 12px; font-weight: var(--w-semi); }
+.bt-type.is-required { background: var(--tint); box-shadow: none; color: var(--on-tint); }
 .bt-credit { flex-shrink: 0; min-width: 40px; color: var(--ink-2); font-size: 13px; text-align: right; font-variant-numeric: tabular-nums; }
 .bt-prefs { display: flex; flex-wrap: wrap; gap: 6px; }
 .bt-prefs button { height: 38px; padding: 0 13px; border: 1px solid var(--btn-line); border-radius: var(--r-chip); background: var(--btn); color: var(--btn-ink); font-size: 13.5px; font-weight: var(--w-semi); }
 .bt-prefs button:hover { background: var(--btn-hover); }
 .bt-prefs button[aria-pressed="true"] { border-color: var(--primary); background: var(--tint); color: var(--on-tint); }
 .bt-keep { display: flex; align-items: center; gap: 10px; margin-top: 18px; font-size: 14px; font-weight: 500; cursor: pointer; }
+.bt-keep + .bt-warning, .bt-keep + .bt-auto, .bt-keep + .bt-grid { margin-top: 12px; }
+.bt-pager + .bt-keep { justify-content: center; margin-top: 0; }
 .bt-note { margin-top: 16px; color: var(--ink-3); font-size: 13px; line-height: 1.6; word-break: keep-all; }
 .bt-courses + .bt-note { margin-top: 8px; }
 
@@ -634,6 +641,9 @@ button, input, select, .course-block, .timetable-cell { transition: background-c
 .bt-primary:disabled { opacity: .45; cursor: default; }
 .bt-foot .bt-secondary { border-color: var(--btn-line); background: var(--btn); color: var(--btn-ink); }
 .bt-foot .bt-secondary:hover { background: var(--btn-hover); }
+
+.bt-foot-make { flex-wrap: wrap; }
+.bt-over { flex-basis: 100%; color: var(--accent); font-size: 13px; font-weight: 500; text-align: center; word-break: keep-all; }
 
 .bt-pager { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 10px; font-size: 14.5px; font-weight: var(--w-semi); font-variant-numeric: tabular-nums; }
 .bt-auto { margin-bottom: 12px; color: var(--ink-3); font-size: 13px; line-height: 1.6; text-align: center; word-break: keep-all; text-wrap: balance; }
@@ -650,6 +660,7 @@ button, input, select, .course-block, .timetable-cell { transition: background-c
 .bt-picks li { display: flex; gap: 11px; padding: 8px 0; }
 .bt-dot { flex-shrink: 0; width: 4px; border-radius: 4px; background: var(--b); }
 .bt-picks strong { display: block; font-size: 14.5px; font-weight: var(--w-bold); letter-spacing: -0.02em; }
+.bt-picks .bt-type { margin-left: 7px; vertical-align: 1px; letter-spacing: 0; }
 .bt-picks div > span { display: block; margin-top: 2px; color: var(--ink-2); font-size: 13px; line-height: 1.5; }
 .bt-picks .bt-other { color: var(--accent); }
 .bt-color-1 { --c: var(--c1); --t: var(--t1); --b: var(--b1); }
@@ -674,7 +685,7 @@ button, input, select, .course-block, .timetable-cell { transition: background-c
 
 /* ── 과목 정보·저장 창, 알림, 빈 시간표 안내 ── */
 .sheet { max-width: 420px; }
-.course-detail { padding: 0 26px 20px; }
+.course-detail { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 0 26px 20px; }
 .course-detail > div { display: flex; gap: 14px; padding: 9px 0; border-top: 1px solid var(--line-h); font-size: 14.5px; line-height: 1.5; }
 .course-detail dt { flex-shrink: 0; width: 60px; color: var(--ink-3); }
 .course-detail dd { min-width: 0; font-weight: var(--w-semi); white-space: pre-line; word-break: keep-all; overflow-wrap: anywhere; }
@@ -692,6 +703,9 @@ button, input, select, .course-block, .timetable-cell { transition: background-c
 .empty-guide p:only-child { margin: 0; }
 .empty-guide button { height: 46px; flex: none; border: 1px solid transparent; border-radius: var(--r-ctl); font-size: 14.5px; font-weight: var(--w-semi); }
 .empty-guide .bt-secondary { border-color: var(--btn-line); background: var(--btn); color: var(--btn-ink); }
+.empty-guide.is-inline { position: static; padding: 32px 16px; } /* 과목 목록 자리에 나올 때 */
+.ask input { display: block; width: calc(100% - 52px); height: 46px; margin: 0 26px 18px; padding: 0 14px; border: 1px solid var(--field-line); border-radius: var(--r-ctl); background: var(--field); color: var(--ink); font-size: 15px; }
+.ask input:focus { border-color: var(--primary); outline: 0; }
 
 @media (max-width: 1024px) {
   /* 버튼 뜻을 바로 알 수 있게 글자를 보여 준다 */
@@ -699,7 +713,7 @@ button, input, select, .course-block, .timetable-cell { transition: background-c
   .header-action-btn .hide-on-mobile { display: inline; }
   .header-action-btn:not(.theme-btn) { width: auto; padding: 0 12px !important; gap: 5px; font-size: 13px !important; }
   /* 아이폰은 16px보다 작은 입력칸을 누르면 화면을 확대한다 */
-  .search-input, .search-section select, .bt-selects select, #root > div[style*="z-index: 9999"] input, #root > div[style*="z-index: 9999"] select { font-size: 16px !important; }
+  .search-input, .search-section select, .bt-selects select, .ask input, #root > div[style*="z-index: 9999"] input, #root > div[style*="z-index: 9999"] select { font-size: 16px !important; }
   .toast { bottom: calc(76px + env(safe-area-inset-bottom)); }
 }
 
@@ -716,4 +730,5 @@ button, input, select, .course-block, .timetable-cell { transition: background-c
   .header-action-btn:not(.theme-btn) { flex: 1 1 0; order: 2; padding: 0 4px !important; }
   .theme-btn { width: 32px; height: 32px; border-color: transparent !important; background: transparent !important; color: var(--ink-3) !important; }
   .course-detail { padding: 0 18px 16px; }
+  .ask input { width: calc(100% - 36px); margin: 0 18px 16px; }
 }

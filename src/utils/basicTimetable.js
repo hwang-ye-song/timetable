@@ -1,4 +1,4 @@
-// 졸업 필수 과목으로 겹치지 않는 시간표 후보를 만든다.
+// 졸업 필수 과목과 우리 학년 전공핵심으로 겹치지 않는 시간표 후보를 만든다.
 const MAX_RESULTS = 10;
 const MAX_STEPS = 60000; // 분반이 아주 많은 학과에서도 화면이 멈추지 않게 하는 한도
 
@@ -12,7 +12,10 @@ const toMinutes = (time) => {
 
 const normalize = (name) => (name || '').normalize('NFKC').toLowerCase().replace(/[^0-9a-z가-힣]/g, '');
 
-const departmentsOf = (course) => (course.department || '').split(',').map(d => d.trim());
+export const departmentsOf = (course) => (course.department || '').split(',').map(d => d.trim());
+
+// 교양 사이버 강의는 한 학기에 1개만 들을 수 있다. IC-PBL 과목은 세지 않는다
+export const isLimitedCyber = (course) => /^교양/.test(course.course_type) && /E-러닝/.test(course.detail) && !/IC-PBL/.test(course.detail);
 
 export const slotsOverlap = (a, b) => (a || []).some(x => (b || []).some(y =>
   x.day === y.day && x.start < y.end && y.start < x.end));
@@ -45,6 +48,91 @@ export const findRequiredCourses = (info, { department, grade, semester, courses
     });
   });
   return { available, missing };
+};
+
+// 학년·학기와 상관없이 그 학과의 졸업 필수 과목인지
+export const isRequiredCourse = (info, course) => (info?.courses || []).some(c => (!c.optional || c.oneOf)
+  && (c.codes.includes(course.code) || normalize(c.name) === normalize(course.name)));
+
+// 학과가 그 학년에 연 전공핵심. 시간이 정해지지 않은 과목은 뒤로 보낸다
+const coreOf = (department, grade, courses) => {
+  const isOurs = (offer) => departmentsOf(offer).includes(department);
+  const own = courses.filter(c => c.offers.some(isOurs));
+  const codes = own
+    .filter(c => c.offers.some(o => isOurs(o) && o.type === '전공핵심' && o.grade === grade))
+    .map(c => c.code);
+  const hasTime = (item) => item.sections.some(s => s.timeSlots?.length > 0);
+  return [...new Set(codes)].map(code => {
+    const sections = own.filter(c => c.code === code);
+    return { key: code, name: sections[0].name, type: '전공핵심', credits: Number(sections[0].credits) || 0, core: true, sections };
+  }).sort((a, b) => hasTime(b) - hasTime(a));
+};
+
+// 기본 수업: 졸업 필수 과목에 우리 학년 전공핵심을 더한다
+export const findBasicCourses = (info, options) => {
+  const { department, grade, courses } = options;
+  const { available, missing } = findRequiredCourses(info, options);
+  const family = info?.family || [];
+
+  // 세부 전공에 없으면 학부 이름으로 열린 것을 찾는다 (전공으로 나뉘기 전에 함께 듣는 과목)
+  let found = coreOf(department, grade, courses);
+  if (found.length === 0 && family.length === 1) found = coreOf(family[0], grade, courses);
+  // 반대로 학부에는 없고 세부 전공마다 따로 열렸으면 그 전공들을 알려 준다
+  const branches = found.length > 0 ? [] : family.filter(d => coreOf(d, grade, courses).length > 0);
+
+  const isSame = (item, core) => item.sections.some(s => s.code === core.key);
+  const core = found
+    .filter(c => !available.some(a => !a.optional && isSame(a, c)))
+    .map(c => ({ ...c, unsure: available.some(a => a.optional && isSame(a, c)) }))
+    .sort((a, b) => b.unsure - a.unsure);
+  // 필수인지 확인이 필요한 과목이 전공핵심이기도 하면 전공핵심으로 한 번만 보인다
+  return { available: [...available.filter(a => !core.some(c => isSame(a, c))), ...core], missing, branches };
+};
+
+// 한 학기에 신청할 수 있는 학점 (2026년 2학기 수강신청 안내). 스마트융합공학부 전공은 이름이 모두 '융합전공'으로 끝난다
+export const maxCreditsOf = (department) => {
+  if (department === '약학과') return 22;
+  return department.endsWith('융합전공') ? 23 : 20;
+};
+
+// 이미 담은 과목(fixed)을 피하면, 어느 분반을 골라도 item과 시간이 겹치는 과목들의 이름
+export const clashesOf = (item, others, fixed = []) => {
+  const busy = fixed.flatMap(c => c.timeSlots || []);
+  const free = (x) => x.sections.filter(s => !slotsOverlap(s.timeSlots, busy));
+  const mine = free(item);
+  if (mine.length === 0) return fixed.filter(c => item.sections.some(s => slotsOverlap(s.timeSlots, c.timeSlots))).map(c => c.name);
+  return others.filter(other => {
+    const theirs = other.key === item.key ? [] : free(other);
+    return theirs.length > 0 && mine.every(a => theirs.every(b => slotsOverlap(a.timeSlots, b.timeSlots)));
+  }).map(other => other.name);
+};
+
+// 분반을 잘 고르면 시간이 겹치지 않게 모두 담을 수 있는지
+export const canTakeAll = (items, fixed = []) => {
+  const busy = fixed.flatMap(c => c.timeSlots || []);
+  const place = (left) => {
+    if (left.length === 0) return true;
+    // 남은 분반이 가장 적은 과목부터 정한다
+    const next = left.reduce((min, x) => (x.length < min.length ? x : min));
+    const rest = left.filter(x => x !== next);
+    return next.some(slots => place(rest.map(times => times.filter(t => !slotsOverlap(t, slots)))));
+  };
+  return place(items.map(i => i.sections.map(s => s.timeSlots || []).filter(t => !slotsOverlap(t, busy))));
+};
+
+// 처음에 체크해 둘 과목. 필수는 모두, 전공핵심은 최대 학점을 넘지 않고 먼저 고른 과목들과 겹치지 않는 것만
+export const pickDefaults = (items, { fixed = [], maxCredits }) => {
+  const required = items.filter(i => !i.optional && !i.core);
+  const fitting = []; // 함께 담을 수 있는 과목들
+  required.forEach(item => { if (canTakeAll([...fitting, item], fixed)) fitting.push(item); });
+
+  let credits = [...fixed, ...required].reduce((sum, c) => sum + (Number(c.credits) || 0), 0);
+  items.filter(i => i.core).forEach(item => {
+    if (credits + item.credits > maxCredits || !canTakeAll([...fitting, item], fixed)) return;
+    fitting.push(item);
+    credits += item.credits;
+  });
+  return [...required, ...fitting.filter(i => i.core)];
 };
 
 const preferenceCost = (slots, { avoidMorning, freeDays }) => slots.reduce((cost, s) => cost
@@ -82,7 +170,8 @@ export const buildTimetables = (items, { fixed = [], avoidMorning = false, freeD
   });
 
   let results = [];
-  const search = (maxDrops) => {
+  // 필수를 mustDrops개, 전공핵심을 coreDrops개까지 빼면서 찾는다
+  const search = (list, mustDrops, coreDrops) => {
     let steps = 0;
     const visit = (left, picks, dropped, cost) => {
       if (++steps > MAX_STEPS) return;
@@ -104,13 +193,22 @@ export const buildTimetables = (items, { fixed = [], avoidMorning = false, freeD
         dropped,
         cost + choice.cost,
       ));
-      if (dropped.length < maxDrops) visit(rest, picks, [...dropped, next], cost);
+      const isCore = Boolean(next.item.core);
+      const sameKind = dropped.filter(d => Boolean(d.item.core) === isCore).length;
+      if (sameKind < (isCore ? coreDrops : mustDrops)) visit(rest, picks, [...dropped, next], cost);
     };
-    visit(pool, [], [], 0);
+    visit(list, [], [], 0);
   };
 
-  // 모두 담을 수 있는지 먼저 보고, 안 되면 한 과목씩 빼 가며 찾는다
-  for (let drops = 0; drops <= items.length && results.length === 0; drops++) search(drops);
+  // 모두 담을 수 있는지 먼저 보고, 안 되면 한 과목씩 빼 가며 찾는다. 전공핵심 때문에 필수를 빼지는 않는다
+  const must = pool.filter(p => !p.item.core);
+  let mustDrops = 0;
+  search(must, mustDrops, 0);
+  while (results.length === 0 && mustDrops < must.length) search(must, ++mustDrops, 0);
+  if (must.length < pool.length) {
+    results = [];
+    for (let coreDrops = 0; coreDrops <= pool.length - must.length && results.length === 0; coreDrops++) search(pool, mustDrops, coreDrops);
+  }
 
   const order = new Map(items.map((item, i) => [item.key, i]));
   return results.map(r => ({

@@ -346,7 +346,7 @@ button, input, select, .course-block, .timetable-cell { transition: background-c
 .special-courses-container { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: -1px; padding: 11px 14px !important; border-top: 1px solid var(--grid-line) !important; background: var(--gutter) !important; }
 .special-course-header { color: var(--ink-3) !important; font-size: 12.5px !important; font-weight: 500 !important; }
 .special-courses-container > div { margin-top: 0 !important; }
-.cyber-limit { flex-basis: 100%; order: -1; margin-bottom: 0; } /* 교양 사이버 강의를 두 개 넘게 담았을 때 */
+.cyber-limit { flex-basis: 100%; order: -1; margin-bottom: 0; } /* 교양 사이버 강의가 3학점을 넘을 때 */
 .special-course-tag { gap: 4px !important; padding: 4px 5px 4px 11px !important; border-radius: var(--r-chip) !important; background-color: var(--c) !important; color: var(--t) !important; box-shadow: none !important; font-size: 13px !important; font-weight: var(--w-bold) !important; }
 .special-course-text small { margin-left: 5px; font-size: 12px; font-weight: 500; }
 .special-course-remove { width: 22px !important; height: 22px !important; border-radius: 6px !important; background: transparent !important; color: inherit !important; }

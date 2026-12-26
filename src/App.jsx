@@ -5,7 +5,7 @@ import { CalendarPlus, Moon, SlidersHorizontal, Sun } from 'lucide-react';
 import AuthModal, { ADMIN_USERNAMES } from './AuthModal';
 import { ReloadSheet, Sheet } from './Sheet';
 import { courseStatus, EVERYONE } from './utils/courseStatus';
-import { departmentsOf, isLimitedCyber, isRequiredCourse, slotsOverlap } from './utils/basicTimetable';
+import { cyberToDrop, departmentsOf, isLimitedCyber, isRequiredCourse, MAX_CYBER_CREDITS, slotsOverlap } from './utils/basicTimetable';
 import { namesText, professorText, timeText } from './utils/courseText';
 import { readStore, writeStore } from './utils/storage';
 import './index.css';
@@ -706,10 +706,13 @@ function App() {
   const totalCredits = myTimetable.reduce((sum, course) => sum + (Number(course.credits) || 0), 0);
 
   const cyberCourses = myTimetable.filter(isLimitedCyber);
+  const cyberCredits = cyberCourses.reduce((sum, course) => sum + Number(course.credits), 0);
 
-  // 함께 담을 수 없는 과목: 시간이 겹치거나, 1개만 들을 수 있는 교양 사이버 강의끼리
-  const findConflicts = (course) => myTimetable.filter(existing =>
-    (isLimitedCyber(course) && isLimitedCyber(existing)) || slotsOverlap(course.timeSlots, existing.timeSlots));
+  // course를 담으려면 빼야 하는 과목: 시간이 겹치거나, 사이버 강의 한도를 넘게 하는 것
+  const findConflicts = (course) => {
+    const extraCyber = cyberToDrop(course, myTimetable);
+    return myTimetable.filter(existing => extraCyber.includes(existing) || slotsOverlap(course.timeSlots, existing.timeSlots));
+  };
 
   // 시간표를 바꾸면서 목록의 '담은 인원'도 맞춘다. 저장된 시간표에 이미 있는 과목은 벌써 세어져 있다
   const changeTimetable = (next) => {
@@ -737,9 +740,10 @@ function App() {
   const addCourse = async (course) => {
     if (myTimetable.some(c => c.code === course.code)) return;
 
-    if (isLimitedCyber(course) && cyberCourses.length > 0) {
-      const text = `‘${namesText(cyberCourses.map(c => c.name))}’ 빼고 ‘${course.name}’ 담을까요?`;
-      const isSure = await ask({ title: '교양 사이버 강의는 1개만 들을 수 있어요', text, yes: '바꿔 담기' });
+    const extraCyber = cyberToDrop(course, myTimetable);
+    if (extraCyber.length > 0) {
+      const text = `‘${namesText(extraCyber.map(c => c.name))}’ 빼고 ‘${course.name}’ 담을까요?`;
+      const isSure = await ask({ title: `교양 사이버 강의는 ${MAX_CYBER_CREDITS}학점까지 들을 수 있어요`, text, yes: '바꿔 담기' });
       if (isSure) executeAddCourse(course, true);
       return;
     }
@@ -1374,8 +1378,8 @@ function App() {
             <strong className="special-course-header" style={{ fontSize: '0.85rem', color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '5px' }}>
               📌 캡스톤 / 실습 / 시간 미지정 과목
             </strong>
-            {cyberCourses.length > 1 && (
-              <p className="bt-warning cyber-limit" data-html2canvas-ignore="true">교양 사이버 강의는 1개만 들을 수 있어요. 하나만 남겨 주세요: {namesText(cyberCourses.map(c => c.name))}</p>
+            {cyberCredits > MAX_CYBER_CREDITS && (
+              <p className="bt-warning cyber-limit" data-html2canvas-ignore="true">교양 사이버 강의는 {MAX_CYBER_CREDITS}학점까지 들을 수 있는데 지금 {cyberCredits}학점이에요. 줄여 주세요: {namesText(cyberCourses.map(c => c.name))}</p>
             )}
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
               {myTimetable.filter(c => !c.timeSlots || c.timeSlots.length === 0 || isSpecialCourse(c)).map(course => (

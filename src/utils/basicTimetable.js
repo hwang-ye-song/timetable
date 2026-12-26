@@ -14,8 +14,24 @@ const normalize = (name) => (name || '').normalize('NFKC').toLowerCase().replace
 
 export const departmentsOf = (course) => (course.department || '').split(',').map(d => d.trim());
 
-// 교양 사이버 강의는 한 학기에 1개만 들을 수 있다. 교양필수(AI리터러시)와 IC-PBL 과목은 세지 않는다
-export const isLimitedCyber = (course) => course.course_type === '교양선택' && /E-러닝/.test(course.detail) && !/IC-PBL/.test(course.detail);
+// 사이버 강의(E-러닝 타입 A, B, C, D, M)는 한 학기에 합쳐서 3학점까지 들을 수 있다. '교내E-러닝'(AI리터러시, 사이버토익 등)은 세지 않는다
+export const MAX_CYBER_CREDITS = 3;
+export const isLimitedCyber = (course) => /E-러닝\s*타입/.test(course.detail);
+
+// course를 담으면 한도를 넘을 때, 이미 담은 사이버 강의 가운데 빼야 하는 것. 되도록 적게 뺀다
+export const cyberToDrop = (course, courses) => {
+  const dropped = [];
+  if (!isLimitedCyber(course)) return dropped;
+  const kept = courses.filter(isLimitedCyber).sort((a, b) => a.credits - b.credits);
+  let over = [...kept, course].reduce((sum, c) => sum + Number(c.credits), -MAX_CYBER_CREDITS);
+  while (over > 0 && kept.length > 0) {
+    const enough = kept.findIndex(c => c.credits >= over); // 하나만 빼도 되면 그중 학점이 가장 적은 것
+    const [one] = kept.splice(enough >= 0 ? enough : kept.length - 1, 1);
+    dropped.push(one);
+    over -= one.credits;
+  }
+  return dropped;
+};
 
 export const slotsOverlap = (a, b) => (a || []).some(x => (b || []).some(y =>
   x.day === y.day && x.start < y.end && y.start < x.end));

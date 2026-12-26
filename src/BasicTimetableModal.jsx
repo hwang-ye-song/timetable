@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import requiredCourses from './data/requiredCourses.json';
 import { buildTimetables, findRequiredCourses } from './utils/basicTimetable';
+import { courseStatus } from './utils/courseStatus';
 
 const DAYS = ['월', '화', '수', '목', '금'];
 const GRADES = ['1', '2', '3', '4', '5', '6'];
@@ -50,7 +51,7 @@ function MiniTimetable({ courses }) {
 }
 
 export default function BasicTimetableModal({
-  courses, myTimetable, collegeMapping, semester, initial, autoMake, assignColors, onApply, onClose,
+  courses, myTimetable, collegeMapping, semester, initial, autoMake, doubleMajor, loadSections, assignColors, onApply, onClose,
 }) {
   const [college, setCollege] = useState(initial.college);
   const [department, setDepartment] = useState(initial.department);
@@ -89,10 +90,8 @@ export default function BasicTimetableModal({
   const oneOf = available.filter(item => item.oneOf);
   const optional = available.filter(item => item.optional && !item.oneOf);
 
-  // 가입 직후에는 결과부터 보여 준다. 직접 골라야 하는 과목이 있으면 고르는 화면에서 시작한다
-  const [results, setResults] = useState(() => (
-    autoMake && chosen.length > 0 && oneOf.length === 0 ? buildTimetables(chosen, { fixed }) : null
-  ));
+  const [made, setMade] = useState(null); // 만든 결과. closed는 신청할 수 있는 분반이 없어서 뺀 과목
+  const [making, setMaking] = useState(autoMake && chosen.length > 0 && oneOf.length === 0);
 
   const toggle = (list, setList, value) =>
     setList(list.includes(value) ? list.filter(v => v !== value) : [...list, value]);
@@ -102,15 +101,37 @@ export default function BasicTimetableModal({
     setToggled([...toggled.filter(k => !changed.includes(k)), ...changed.filter(k => !toggled.includes(k))]);
   };
 
-  const make = () => {
-    setResults(buildTimetables(chosen, { fixed, avoidMorning, freeDays }));
+  const make = async () => {
+    setMaking(true);
+    const sections = await loadSections(chosen.flatMap(item => item.sections));
+    const statusOf = (course) => courseStatus(course, sections, { department, grade: Number(grade), doubleMajor });
+    const items = chosen.map(item => ({ ...item, sections: item.sections.filter(c => statusOf(c).label !== '불가') }));
+    const open = items.filter(item => item.sections.length > 0);
+    setMade({
+      results: buildTimetables(open, { fixed, avoidMorning, freeDays, rankOf: (course) => statusOf(course).rank || 0 }),
+      closed: items.filter(item => !open.includes(item)),
+      statusOf,
+    });
     setIndex(0);
+    setMaking(false);
   };
 
-  const result = results?.[index];
+  // 가입 직후에는 결과부터 보여 준다. 직접 골라야 하는 과목이 있으면 고르는 화면에서 시작한다
+  useEffect(() => {
+    if (making) make();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const result = made?.results[index];
   const preview = useMemo(() => (result ? assignColors(fixed, result.courses) : []),
     // fixed는 결과 화면에서 바뀌지 않는다
     [result]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 내 학년 신청일에 잡을 수 있다고 확인하지 못한 분반이면 그 까닭
+  const noteOf = (course) => {
+    const { rank, text } = made.statusOf(course);
+    if (rank) return text;
+    return course.otherDepartment && !text && '우리 학과 분반이 없어 다른 학과 분반이에요. 수강 제한을 확인하세요.';
+  };
 
   const courseList = (items) => (
     <ul className="bt-courses">
@@ -161,7 +182,9 @@ export default function BasicTimetableModal({
                 </select>
               </div>
 
-              {!department || !grade ? (
+              {autoMake && making ? (
+                <p className="bt-empty">필수 과목으로 시간표를 만들고 있어요…</p>
+              ) : !department || !grade ? (
                 <p className="bt-empty">학과와 학년을 고르면 이번 학기 필수 과목이 나와요.</p>
               ) : available.length === 0 ? (
                 <p className="bt-empty">
@@ -237,7 +260,7 @@ export default function BasicTimetableModal({
               )}
             </div>
             <div className="bt-foot">
-              <button key="make" className="bt-primary" onClick={make} disabled={chosen.length === 0}>
+              <button key="make" className="bt-primary" onClick={make} disabled={making || chosen.length === 0}>
                 {chosen.length > 0 ? `${chosen.length}과목 ${creditsOf(chosen)}학점으로 시간표 만들기` : '시간표 만들기'}
               </button>
             </div>
@@ -247,14 +270,18 @@ export default function BasicTimetableModal({
             <div className="bt-body">
               <div className="bt-pager">
                 <button className="bt-icon-btn" onClick={() => setIndex(i => i - 1)} disabled={index === 0} aria-label="이전 시간표"><ChevronLeft size={20} /></button>
-                <span aria-live="polite">시간표 {index + 1} / {results.length}</span>
-                <button className="bt-icon-btn" onClick={() => setIndex(i => i + 1)} disabled={index === results.length - 1} aria-label="다음 시간표"><ChevronRight size={20} /></button>
+                <span aria-live="polite">시간표 {index + 1} / {made.results.length}</span>
+                <button className="bt-icon-btn" onClick={() => setIndex(i => i + 1)} disabled={index === made.results.length - 1} aria-label="다음 시간표"><ChevronRight size={20} /></button>
               </div>
 
               {autoMake && (
                 <p className="bt-auto">
                   {department} {grade}학년 필수 과목으로 만들었어요. 이미 들은 과목이 있으면 ‘다시 고르기’에서 빼 주세요.
                 </p>
+              )}
+
+              {made.closed.length > 0 && (
+                <p className="bt-warning">신청할 수 있는 분반이 없어서 뺐어요: {made.closed.map(c => c.name).join(', ')}</p>
               )}
 
               {result.dropped.length > 0 && (
@@ -270,14 +297,14 @@ export default function BasicTimetableModal({
                     <div>
                       <strong>{course.name}</strong>
                       <span>{[professorText(course.professor), `${course.credits}학점`, timeText(course)].filter(Boolean).join(' · ')}</span>
-                      {course.otherDepartment && <span className="bt-other">우리 학과 분반이 없어 다른 학과 분반이에요. 수강 제한을 확인하세요.</span>}
+                      {noteOf(course) && <span className="bt-other">{noteOf(course)}</span>}
                     </div>
                   </li>
                 ))}
               </ul>
             </div>
             <div className="bt-foot">
-              <button key="back" className="bt-secondary" onClick={() => setResults(null)}>다시 고르기</button>
+              <button key="back" className="bt-secondary" onClick={() => setMade(null)}>다시 고르기</button>
               <button className="bt-primary" onClick={() => onApply(result.courses, keepCurrent)} disabled={result.courses.length === 0}>
                 {creditsOf(preview)}학점 시간표 담기
               </button>

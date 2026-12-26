@@ -9,12 +9,15 @@ import './index.css';
 
 const BasicTimetableModal = lazy(() => import('./BasicTimetableModal'));
 
-// 학기별 과목 표. 학기를 바꾸려면 SEMESTER만 고치면 된다
+// 학기별 과목 표. 새 학기를 열 때는 한 줄을 더하고 CURRENT를 그 학기로 바꾼다
 const SEMESTERS = {
   '2026-1': { id: '1', term: '2026-1', label: '2026년 1학기', table: 'courses_2026_1' },
   '2026-2': { id: '2', term: '2026-2', label: '2026년 2학기', table: 'courses' },
 };
-const SEMESTER = SEMESTERS['2026-2'];
+const CURRENT = SEMESTERS['2026-2'];
+// 다른 학기는 주소 뒤에 ?term=2026-1 처럼 적어야 열린다. 미리 시험하거나 지난 학기의 시간표 링크를 열 때 쓴다
+const SEMESTER = SEMESTERS[new URLSearchParams(window.location.search).get('term')] || CURRENT;
+const HOME = window.location.pathname + (SEMESTER === CURRENT ? '' : `?term=${SEMESTER.term}`);
 
 // 시간 파싱 유틸리티
 const parseTimeStr = (str) => {
@@ -225,8 +228,9 @@ function Sheet({ title, subtitle, onClose, children }) {
   );
 }
 
-// 저장하지 않은 시간표. 새로고침해도 이어서 짤 수 있게 이 브라우저에만 남긴다
-const DRAFT_KEY = 'timetable_draft';
+// 저장하지 않은 시간표. 새로고침해도 이어서 짤 수 있게 이 브라우저에만, 학기마다 따로 남긴다
+// 2026년 2학기는 학기를 나누기 전에 쓰던 이름 그대로다
+const DRAFT_KEY = SEMESTER.term === '2026-2' ? 'timetable_draft' : `timetable_draft_${SEMESTER.term}`;
 const readDraft = () => {
   try {
     const draft = JSON.parse(localStorage.getItem(DRAFT_KEY));
@@ -334,6 +338,7 @@ function App() {
           .from('timetables')
           .select('id, name, course_ids, created_at')
           .eq('app_user_id', authInfo.user.id)
+          .eq('term', SEMESTER.term)
           .order('created_at', { ascending: false });
         if (data) setSavedTimetables(data);
       };
@@ -350,6 +355,16 @@ function App() {
     const loadData = async () => {
       try {
         setLoading(true);
+        const timetableId = new URLSearchParams(window.location.search).get('id');
+        const { data: linked } = timetableId
+          ? await supabase.from('timetables').select('course_ids, name, term').eq('id', timetableId).single()
+          : {};
+        // 다른 학기의 시간표 링크면 그 학기로 다시 연다
+        if (linked && linked.term !== SEMESTER.term && SEMESTERS[linked.term]) {
+          window.location.replace(`?term=${linked.term}&id=${timetableId}`);
+          return;
+        }
+
         let allData = [];
         let from = 0;
         const step = 1000;
@@ -368,7 +383,7 @@ function App() {
           from += step;
         }
 
-        const { data: allTimetables } = await supabase.from('timetables').select('app_user_id, course_ids');
+        const { data: allTimetables } = await supabase.from('timetables').select('app_user_id, course_ids').eq('term', SEMESTER.term);
         const pickupMap = {};
         if (allTimetables) {
           allTimetables.forEach(t => {
@@ -381,7 +396,7 @@ function App() {
         }
 
         allData = allData.map(c => {
-          if (c.name && c.name.includes('자연어') && (c.time_str === '집중수업' || c.id === 4141)) {
+          if (c.id === 4141) { // 2026년 2학기 자연어처리. 수강편람에는 집중수업으로만 적혀 있다
             return { ...c, time_str: '화(13:00-16:00)\r\n목(13:00-16:00)' };
           }
           return c;
@@ -455,28 +470,18 @@ function App() {
 
         setAllCourses(uniqueProcessed);
 
-        const urlParams = new URLSearchParams(window.location.search);
-        const timetableId = urlParams.get('id');
         const draft = readDraft();
         if (draft && (!timetableId || timetableId === draft.savedId)) {
           const byId = new Map(uniqueProcessed.flatMap(c => c.ids.map(id => [id, c])));
           setMyTimetable(draft.courses.filter(([id]) => byId.has(String(id))).map(([id, colorIndex]) => ({ ...byId.get(String(id)), colorIndex })));
           setTimetableName(draft.name);
           setCurrentId(draft.savedId);
-        } else if (timetableId) {
-          const { data: tbData, error: tbError } = await supabase
-            .from('timetables')
-            .select('course_ids, name')
-            .eq('id', timetableId)
-            .single();
-
-          if (tbData && !tbError) {
-            const savedCourses = uniqueProcessed.filter(c => isSavedIn(c, tbData.course_ids));
-            linkedTimetables.current.add(savedCourses);
-            setMyTimetable(savedCourses);
-            setCurrentId(timetableId);
-            if (tbData.name) setTimetableName(tbData.name);
-          }
+        } else if (linked) {
+          const savedCourses = uniqueProcessed.filter(c => isSavedIn(c, linked.course_ids));
+          linkedTimetables.current.add(savedCourses);
+          setMyTimetable(savedCourses);
+          setCurrentId(timetableId);
+          if (linked.name) setTimetableName(linked.name);
         }
       } catch (err) {
         console.error(err);
@@ -631,24 +636,28 @@ function App() {
     setDisplayCount(50);
   }, [filteredCourses]);
 
-  // 담았거나 목록에 보이는 과목의 신청 조건을 불러온다. 못 불러오면 신청 시기만 빠지고 나머지는 그대로 쓸 수 있다
+  // 과목들의 신청 조건 가운데 아직 모르는 것을 불러온다. 못 불러오면 신청 시기만 빠지고 나머지는 그대로 쓸 수 있다
+  const loadSections = async (courses) => {
+    const missing = [...new Set(courses.flatMap(c => c.sectionNos))].filter(no => no && !(no in sections));
+    if (missing.length === 0) return sections;
+    const { data } = await supabase
+      .from('course_sections')
+      .select('*, rules:course_section_rules(department, major_type, grades)')
+      .eq('term', SEMESTER.term)
+      .in('section_no', missing);
+    if (!data) return sections;
+    const found = Object.fromEntries(data.map(section => [section.section_no, section]));
+    const added = Object.fromEntries(missing.map(no => [no, found[no] || null]));
+    setSections(prev => ({ ...prev, ...added }));
+    return { ...sections, ...added };
+  };
+
+  // 담았거나 목록에 보이는 과목의 신청 조건
   useEffect(() => {
     const shown = [...myTimetable, ...filteredCourses.slice(0, displayCount)];
-    const missing = [...new Set(shown.flatMap(c => c.sectionNos))].filter(no => no && !(no in sections));
-    if (missing.length === 0) return;
-    const loadSections = async () => {
-      const { data } = await supabase
-        .from('course_sections')
-        .select('*, rules:course_section_rules(department, major_type, grades)')
-        .eq('term', SEMESTER.term)
-        .in('section_no', missing);
-      if (!data) return;
-      const found = Object.fromEntries(data.map(section => [section.section_no, section]));
-      setSections(prev => ({ ...prev, ...Object.fromEntries(missing.map(no => [no, found[no] || null])) }));
-    };
-    const timer = setTimeout(loadSections, 200); // 검색어를 치는 동안에는 기다린다
+    const timer = setTimeout(() => loadSections(shown), 200); // 검색어를 치는 동안에는 기다린다
     return () => clearTimeout(timer);
-  }, [myTimetable, filteredCourses, displayCount, sections]);
+  }, [myTimetable, filteredCourses, displayCount, sections]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 휴대폰에서 접혀 있는 필터 가운데 골라 둔 것의 수
   const detailFilterCount = [selectedCourseType !== '전체', selectedArea !== '전체', selectedExactSlots.length > 0].filter(Boolean).length;
@@ -752,7 +761,7 @@ function App() {
     setMyTimetable(next);
     setShareUrl('');
     if (!keepCurrent) {
-      window.history.pushState({}, '', window.location.pathname);
+      window.history.pushState({}, '', HOME);
       setCurrentId(null);
     }
     setShowBasicModal(false);
@@ -879,7 +888,8 @@ function App() {
     const { count } = await supabase
       .from('timetables')
       .select('id', { count: 'exact', head: true })
-      .eq('app_user_id', appUserId);
+      .eq('app_user_id', appUserId)
+      .eq('term', SEMESTER.term);
 
     if (count >= 3) {
       alert(`시간표는 최대 3개까지 저장할 수 있습니다.\n[${savedTimetables.map(t => t.name).join(', ')}]\n\n저장된 시간표 중 하나를 먼저 삭제해주세요.`);
@@ -896,7 +906,7 @@ function App() {
     try {
       const { data, error } = await supabase
         .from('timetables')
-        .insert([{ course_ids: courseIds, app_user_id: appUserId, name }])
+        .insert([{ course_ids: courseIds, app_user_id: appUserId, name, term: SEMESTER.term }])
         .select()
         .single();
 
@@ -1326,6 +1336,10 @@ function App() {
 
         <section ref={timetableRef} className="glass-panel timetable-section" style={{ padding: '1rem', display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
           <div className="header-top-row">
+            <p className="header-semester">
+              {SEMESTER.label}
+              {SEMESTER !== CURRENT && <a href={window.location.pathname} data-html2canvas-ignore="true">{CURRENT.label}로 가기</a>}
+            </p>
             <div className="header-title-group">
               <h1
                 className="header-title"
@@ -1355,7 +1369,7 @@ function App() {
                         setCurrentId(null);
                         setTimetableName('새 시간표');
                         setShareUrl('');
-                        window.history.pushState({}, '', window.location.pathname);
+                        window.history.pushState({}, '', HOME);
                       }
                       setShowTitleMenu(false);
                     }}
@@ -1846,6 +1860,8 @@ function App() {
               department: COLLEGE_MAPPING[selectedCollege]?.includes(selectedDept) ? selectedDept : '',
               grade: ['1', '2', '3', '4', '5', '6'].includes(selectedGrade) ? selectedGrade : String(authInfo?.user?.grade || ''),
             }}
+            doubleMajor={authInfo?.user?.double_major}
+            loadSections={loadSections}
             assignColors={assignColors}
             onApply={applyBasicTimetable}
             onClose={closeBasicModal}

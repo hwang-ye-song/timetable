@@ -63,18 +63,19 @@ const shapeCost = (slots) => {
   }, 0);
 };
 
-export const buildTimetables = (items, { fixed = [], avoidMorning = false, freeDays = [] } = {}) => {
+// rankOf는 분반을 잡기 어려운 정도(0이면 내 학년 신청일에 가능). 원하는 시간보다 먼저 따진다
+export const buildTimetables = (items, { fixed = [], avoidMorning = false, freeDays = [], rankOf = () => 0 } = {}) => {
   const fixedSlots = fixed.flatMap(c => c.timeSlots || []);
   const options = { avoidMorning, freeDays };
 
-  // 시간이 똑같은 분반은 하나로 보고, 이미 담은 과목과 겹치는 분반은 뺀다
+  // 시간이 똑같은 분반은 가장 잡기 쉬운 것 하나만 보고, 이미 담은 과목과 겹치는 분반은 뺀다
   const pool = items.map(item => {
     const byTime = new Map();
-    item.sections.forEach(section => {
+    [...item.sections].sort((a, b) => rankOf(a) - rankOf(b)).forEach(section => {
       const slots = section.timeSlots || [];
       const key = slots.map(s => `${s.day}${s.start}${s.end}`).sort().join();
       if (!byTime.has(key) && !slotsOverlap(slots, fixedSlots)) {
-        byTime.set(key, { section, slots, cost: preferenceCost(slots, options) });
+        byTime.set(key, { section, slots, cost: preferenceCost(slots, options) + rankOf(section) * 1000 });
       }
     });
     return { item, weight: weightOf(item.type), choices: [...byTime.values()].sort((a, b) => a.cost - b.cost) };

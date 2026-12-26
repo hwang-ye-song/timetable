@@ -11,7 +11,8 @@ const TIMINGS = {
   foreign: { label: '불가', text: '외국 국적 학생만 신청할 수 있어요.' },
   never: { label: '불가', text: '이수제한이 전체학년 신청일에도 안 풀려요. 전공이면 개강 후 증원 신청만 해 볼 수 있어요.' },
 };
-const UNKNOWN = { text: '언제 신청할 수 있는지 확인하지 못했어요. 수강편람에서 확인해 주세요.' };
+const ORDER = Object.keys(TIMINGS);
+const UNKNOWN = { rank: 1, text: '언제 신청할 수 있는지 확인하지 못했어요. 수강편람에서 확인해 주세요.' };
 const EVERYONE = 'ERICA 대학'; // 학과를 가리지 않고 학년만 보는 수업
 const MAIN = ['주전공', '주전공+다중전공', '전체'];
 const DOUBLE = ['다중전공', '주전공+다중전공', '전체'];
@@ -40,7 +41,7 @@ const seatText = (list, { grade, doubleMajor }) => [
   ...(doubleMajor ? [['다전공', 'seats_double']] : []),
 ].map(([label, key]) => `${label} ${list.reduce((sum, section) => sum + section[key], 0)}명`).join(' · ');
 
-// 돌려주는 값: { label: 시간표에 붙일 말, text: 신청 시기 설명, seats: 정원, note: 학교가 따로 적어 둔 조건 }
+// 돌려주는 값: { label: 시간표에 붙일 말, text: 신청 시기 설명, rank: 잡기 어려운 정도(0이면 내 학년 신청일), seats: 정원, note: 학교가 따로 적어 둔 조건 }
 // 학과나 학년을 모르면(비회원, 학년이 없는 기존 회원) 정원만, 아직 못 불러왔거나 조건을 모으지 않는 교양이면 아무것도 주지 않는다
 export const courseStatus = (course, sections, student) => {
   if (course.sectionNos.some(no => no && !(no in sections))) return {};
@@ -53,11 +54,11 @@ export const courseStatus = (course, sections, student) => {
   let list = known;
   if (canJudge) {
     const timings = known.map(section => timingOf(section, student));
-    const first = Object.keys(TIMINGS).find(key => timings.includes(key));
+    const first = ORDER.find(key => timings.includes(key));
     // 모르는 수업이 섞여 있으면 그 수업이 더 빠를 수도 있다
     const allKnown = known.length === course.sectionNos.length && !timings.includes(undefined);
     if (first === 'grade' || allKnown) {
-      timing = TIMINGS[first];
+      timing = { ...TIMINGS[first], rank: ORDER.indexOf(first) };
       list = known.filter((_, i) => timings[i] === first);
     } else {
       timing = UNKNOWN;

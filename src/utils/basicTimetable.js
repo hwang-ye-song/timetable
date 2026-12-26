@@ -14,8 +14,8 @@ const normalize = (name) => (name || '').normalize('NFKC').toLowerCase().replace
 
 export const departmentsOf = (course) => (course.department || '').split(',').map(d => d.trim());
 
-// 교양 사이버 강의는 한 학기에 1개만 들을 수 있다. IC-PBL 과목은 세지 않는다
-export const isLimitedCyber = (course) => /^교양/.test(course.course_type) && /E-러닝/.test(course.detail) && !/IC-PBL/.test(course.detail);
+// 교양 사이버 강의는 한 학기에 1개만 들을 수 있다. 교양필수(AI리터러시)와 IC-PBL 과목은 세지 않는다
+export const isLimitedCyber = (course) => course.course_type === '교양선택' && /E-러닝/.test(course.detail) && !/IC-PBL/.test(course.detail);
 
 export const slotsOverlap = (a, b) => (a || []).some(x => (b || []).some(y =>
   x.day === y.day && x.start < y.end && y.start < x.end));

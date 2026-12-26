@@ -444,6 +444,8 @@ button, input, select, .course-block, .timetable-cell { transition: background-c
 .layout-container > div[style*="z-index: 2500"] > div { padding: 18px !important; border: 1px solid var(--pop-line) !important; border-radius: var(--r-dialog) !important; background: var(--pop) !important; }
 .layout-container > div[style*="z-index: 2500"] > div > div { color: var(--ink) !important; }
 .layout-container > div[style*="z-index: 2500"] span { color: var(--on-tint) !important; text-decoration: none !important; }
+.image-tip { display: block; margin-top: 4px; color: var(--ink-3); font-size: 12.5px; font-weight: 500; }
+.saved-image { max-width: 100%; max-height: calc(100vh - 220px); max-height: calc(100dvh - 220px); } /* 캡처해도 읽히게 크게, 눌리지 않게 */
 .layout-container > div[style*="z-index: 2500"] button { height: 48px; padding: 0 !important; border-radius: var(--r-ctl) !important; color: var(--on-primary) !important; }
 
 /* 관리자 통계 창 */
@@ -629,7 +631,7 @@ button, input, select, .course-block, .timetable-cell { transition: background-c
 .bt-prefs button:hover { background: var(--btn-hover); }
 .bt-prefs button[aria-pressed="true"] { border-color: var(--primary); background: var(--tint); color: var(--on-tint); }
 .bt-keep { display: flex; align-items: center; gap: 10px; margin-top: 18px; font-size: 14px; font-weight: 500; cursor: pointer; }
-.bt-keep + .bt-warning, .bt-keep + .bt-auto, .bt-keep + .bt-grid { margin-top: 12px; }
+.bt-keep + .bt-keep, .bt-keep + .bt-warning, .bt-keep + .bt-auto, .bt-keep + .bt-grid { margin-top: 12px; }
 .bt-pager + .bt-keep { justify-content: center; margin-top: 0; }
 .bt-note { margin-top: 16px; color: var(--ink-3); font-size: 13px; line-height: 1.6; word-break: keep-all; }
 .bt-courses + .bt-note { margin-top: 8px; }

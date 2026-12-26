@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import requiredCourses from './data/requiredCourses.json';
 import {
-  buildTimetables, canTakeAll, clashesOf, findBasicCourses, findRequiredCourses, isLimitedCyber, maxCreditsOf, pickDefaults,
+  buildTimetables, canTakeAll, clashesOf, findBasicCourses, findRequiredCourses, maxCreditsOf, pickDefaults,
 } from './utils/basicTimetable';
 import { courseStatus } from './utils/courseStatus';
 import { namesText, professorText, timeText } from './utils/courseText';
@@ -57,7 +57,7 @@ function MiniTimetable({ courses }) {
 }
 
 export default function BasicTimetableModal({
-  courses, myTimetable, collegeMapping, semester, initial, autoMake, doubleMajor, loadSections, assignColors, onApply, onClose,
+  courses, myTimetable, collegeMapping, semester, initial, autoMake, doubleMajor, loadSections, assignColors, onChoose, onApply, onClose,
 }) {
   const [college, setCollege] = useState(initial.college);
   const [department, setDepartment] = useState(initial.department);
@@ -69,6 +69,8 @@ export default function BasicTimetableModal({
   const [keepCurrent, setKeepCurrent] = useState(true);
   const [index, setIndex] = useState(0);
   const dialogRef = useRef(null);
+
+  useEffect(() => onChoose({ college, department, grade }), [onChoose, college, department, grade]);
 
   useEffect(() => {
     dialogRef.current?.focus();
@@ -88,9 +90,7 @@ export default function BasicTimetableModal({
   const isFixed = (item) => fixed.some(c => c.code === item.key);
   // 같은 oneOf 과목은 하나만 듣는다. 하나를 고르거나 이미 담았으면 나머지는 풀린다
   const rivals = (item) => available.filter(o => item.oneOf && o.oneOf === item.oneOf && o.key !== item.key);
-  const cyber = fixed.find(isLimitedCyber); // 교양 사이버 강의를 이미 담았으면 또 담을 수 없다
-  const isSecondCyber = (item) => Boolean(cyber) && item.sections.some(isLimitedCyber);
-  const isBlocked = (item) => rivals(item).some(isFixed) || isSecondCyber(item);
+  const isBlocked = (item) => rivals(item).some(isFixed);
   const open = available.filter(item => !isFixed(item) && !isBlocked(item));
   const maxCredits = maxCreditsOf(department);
   const defaults = pickDefaults(open, { fixed, maxCredits });
@@ -159,7 +159,6 @@ export default function BasicTimetableModal({
 
   // 고른 과목들과 시간이 겹치면 그 과목의 이름. 셋 이상이 얽혀서 안 맞으면 하나를 집어 말할 수 없다
   const clashText = (item) => {
-    if (isSecondCyber(item)) return `교양 사이버 강의는 1개만 들을 수 있어요 (이미 담음: ${cyber.name})`;
     const others = chosen.filter(o => o.key !== item.key && !rivals(item).includes(o));
     const names = clashesOf(item, others, fixed);
     if (names.length > 0) return `시간 겹침: ${namesText(names)}`;
@@ -252,6 +251,13 @@ export default function BasicTimetableModal({
                 </p>
               ) : (
                 <>
+                  {myTimetable.length > 0 && (
+                    <label className="bt-keep">
+                      <input type="checkbox" checked={keepCurrent} onChange={(e) => setKeepCurrent(e.target.checked)} />
+                      지금 담은 {myTimetable.length}과목은 그대로 두기
+                    </label>
+                  )}
+
                   {(tooMany || clash) && (
                     <p className="bt-warning">
                       {tooMany && `모두 담으면 ${allCredits}학점인데 한 학기에 보통 ${maxCredits}학점까지 신청할 수 있어요. `}
@@ -320,13 +326,6 @@ export default function BasicTimetableModal({
                     ))}
                   </div>
 
-                  {myTimetable.length > 0 && (
-                    <label className="bt-keep">
-                      <input type="checkbox" checked={keepCurrent} onChange={(e) => setKeepCurrent(e.target.checked)} />
-                      지금 담은 {myTimetable.length}과목은 그대로 두기
-                    </label>
-                  )}
-
                   <p className="bt-note">
                     {requiredOnly
                       ? '교양필수와 전공기초만 담아요. 전공핵심과 전공심화는 학점에 맞춰 과목 검색에서 골라 주세요.'
@@ -342,7 +341,9 @@ export default function BasicTimetableModal({
                 <p className="bt-over">{fixed.length > 0 && '이미 담은 과목까지 '}{total}학점이라 한 학기 최대 {maxCredits}학점을 넘어요</p>
               )}
               <button key="make" className="bt-primary" onClick={make} disabled={making || chosen.length === 0}>
-                {making ? '만들고 있어요…' : chosen.length > 0 ? `${chosen.length}과목 ${creditsOf(chosen)}학점으로 시간표 만들기` : '시간표 만들기'}
+                {making ? '만들고 있어요…'
+                  : chosen.length > 0 ? `${chosen.length}과목 ${creditsOf(chosen)}학점으로 시간표 만들기`
+                  : available.length > 0 && open.length === 0 ? '이미 모두 담았어요' : '시간표 만들기'}
               </button>
             </div>
           </>

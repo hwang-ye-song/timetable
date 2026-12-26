@@ -267,13 +267,15 @@ function App() {
   const [showTitleMenu, setShowTitleMenu] = useState(false);
   const [mobileTab, setMobileTab] = useState('timetable'); // 'timetable' or 'search'
   const [savedTimetables, setSavedTimetables] = useState([]);
-  const [savedLoad, setSavedLoad] = useState('done'); // 저장 목록을 받는 중인지: 'loading' | 'failed' | 'done'
+  const [savedLoad, setSavedLoad] = useState('none'); // 저장 목록을 받았는지: 'none'(비회원) | 'loading' | 'failed' | 'done'
+  const [afterLogin, setAfterLogin] = useState(''); // 로그인한 다음 이어서 할 일: 'save' | 'open'
   const [showSavedList, setShowSavedList] = useState(false);
   const [authInfo, setAuthInfo] = useState(null); // null = 선택 전, { type: 'guest'|'member', user } 
   const [showAdminModal, setShowAdminModal] = useState(false);
   const [showBasicModal, setShowBasicModal] = useState(false);
   const [newMember, setNewMember] = useState(null); // 방금 가입한 회원. 과목을 다 불러오면 기본 시간표를 바로 만든다
   const [basicStart, setBasicStart] = useState(null); // 가입 정보로 자동으로 만들 때의 단과대·학과·학년
+  const [basicChoice, setBasicChoice] = useState(null); // 기본 시간표 창에서 마지막으로 고른 것. 비회원이 다시 열 때 또 고르지 않게 한다
   const [mobilePreviewCourse, setMobilePreviewCourse] = useState(null);
   const [capturedImageUrl, setCapturedImageUrl] = useState(null);
   const [currentId, setCurrentId] = useState(null); // 지금 열어 둔 저장된 시간표
@@ -367,7 +369,7 @@ function App() {
   useEffect(() => {
     if (authInfo?.type !== 'member') {
       setSavedTimetables([]);
-      setSavedLoad('done');
+      setSavedLoad('none');
       return;
     }
     showDepartmentOf(authInfo.user);
@@ -767,6 +769,7 @@ function App() {
   const handleAuth = (info) => {
     setAuthInfo(info);
     if (info.isNew) setNewMember(info.user);
+    setAfterLogin(next => (info.type === 'member' ? next || 'open' : ''));
   };
 
   useEffect(() => {
@@ -777,6 +780,11 @@ function App() {
       openBasicModal({ college: newMember.college, department: newMember.department, grade: String(newMember.grade) });
     }
   }, [newMember, myTimetable, allCourses]);
+
+  // 담아 둔 과목이 있으면 가입해도 기본 시간표를 만들지 않는다
+  const signupNote = afterLogin === 'save' ? '가입하면 지금 시간표를 바로 저장해 드려요'
+    : myTimetable.length > 0 ? '지금 담은 과목은 가입해도 그대로 남아 있어요'
+    : '가입하면 우리 학과 기본 수업으로 시간표를 바로 만들어 드려요';
 
   const applyBasicTimetable = (courses, keepCurrent) => {
     const next = assignColors(keepCurrent ? myTimetable : [], courses);
@@ -903,12 +911,27 @@ function App() {
       return;
     }
     if (!authInfo || authInfo.type !== 'member') {
-      if (await ask({ title: '저장하려면 로그인이 필요해요', text: '지금 담은 과목은 그대로 남아 있어요.', yes: '로그인하기' })) setAuthInfo(null);
+      if (await ask({ title: '저장하려면 로그인이 필요해요', text: '로그인하거나 가입하면 지금 시간표를 바로 저장해 드려요.', yes: '로그인하기' })) {
+        setAfterLogin('save');
+        setAuthInfo(null);
+      }
       return;
     }
     if (savedTimetables.some(t => t.id === currentId)) setShowSaveChoice(true);
     else saveAsNew();
   };
+
+  // 로그인하면 저장 목록을 받는 대로 저장하려던 시간표는 이어서 저장하고, 짜던 것이 없으면 저장해 둔 시간표를 연다
+  useEffect(() => {
+    if (!afterLogin || allCourses.length === 0 || !['done', 'failed'].includes(savedLoad)) return;
+    setAfterLogin('');
+    if (afterLogin === 'save') {
+      saveTimetable();
+    } else if (myTimetable.length === 0 && savedTimetables.length > 0) {
+      loadSavedTimetable(savedTimetables[0]);
+      setToast(`‘${savedTimetables[0].name || '내 시간표'}’ 열었어요`);
+    }
+  }, [afterLogin, savedLoad, allCourses]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const saveAsNew = async () => {
     setShowSaveChoice(false);
@@ -1335,7 +1358,7 @@ function App() {
 
         {isMobileView && !isTimeSelectMode && !mobilePreviewCourse && myTimetable.length === 0 && (
           <div className="empty-guide" data-html2canvas-ignore="true">
-            {loading ? <div><p>과목을 불러오고 있어요…</p></div> : loadFailed ? loadFailedGuide : (
+            {loading || savedLoad === 'loading' ? <div><p>과목을 불러오고 있어요…</p></div> : loadFailed ? loadFailedGuide : (
               <div>
                 <strong>아직 담은 과목이 없어요</strong>
                 <p>학과와 학년만 고르면 필수 과목과 전공핵심을 한 번에 담아 줘요.</p>
@@ -1386,7 +1409,7 @@ function App() {
 
   return (
     <>
-      {!authInfo && <AuthModal onAuth={handleAuth} collegeMapping={COLLEGE_MAPPING} />}
+      {!authInfo && <AuthModal onAuth={handleAuth} collegeMapping={COLLEGE_MAPPING} signupNote={signupNote} />}
       <div className={`layout-container tab-${mobileTab}`}>
 
         {/* 상단 로그인 정보 통합 (아래 header-btn-group으로 이동됨) */}
@@ -1804,8 +1827,8 @@ function App() {
                 backgroundColor: 'white',
                 borderRadius: '16px',
                 padding: '1.2rem',
-                maxWidth: '90%',
-                maxHeight: '85%',
+                maxWidth: '100%',
+                maxHeight: '100%',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
@@ -1817,15 +1840,14 @@ function App() {
             >
               <div style={{ fontSize: '0.9rem', fontWeight: 'bold', color: '#333', textAlign: 'center' }}>
                 📸 이미지를 <span style={{ color: 'var(--primary)', textDecoration: 'underline' }}>길게 눌러서</span> 사진첩에 저장하세요!
+                <small className="image-tip">저장 메뉴가 안 나오면 이 화면을 캡처해 주세요.</small>
               </div>
 
               <img
                 src={capturedImageUrl}
                 alt="시간표 이미지"
+                className="saved-image"
                 style={{
-                  width: '100%',
-                  height: 'auto',
-                  maxHeight: '55vh',
                   borderRadius: '8px',
                   border: '1px solid var(--surface-border)',
                   boxShadow: '0 4px 12px rgba(0,0,0,0.1)'
@@ -1902,7 +1924,7 @@ function App() {
             collegeMapping={COLLEGE_MAPPING}
             semester={SEMESTER}
             autoMake={Boolean(basicStart)}
-            initial={basicStart || {
+            initial={basicStart || (authInfo?.type !== 'member' && basicChoice) || {
               college: COLLEGE_MAPPING[selectedCollege] ? selectedCollege : '',
               department: COLLEGE_MAPPING[selectedCollege]?.includes(selectedDept) ? selectedDept : '',
               grade: ['1', '2', '3', '4', '5', '6'].includes(selectedGrade) ? selectedGrade : String(authInfo?.user?.grade || ''),
@@ -1910,6 +1932,7 @@ function App() {
             doubleMajor={authInfo?.user?.double_major}
             loadSections={loadSections}
             assignColors={assignColors}
+            onChoose={setBasicChoice}
             onApply={applyBasicTimetable}
             onClose={closeBasicModal}
           />

@@ -14,7 +14,7 @@ const findMember = async (username, password = null) => {
   return data[0];
 };
 
-export default function AuthModal({ onAuth, collegeMapping = {} }) {
+export default function AuthModal({ onAuth, collegeMapping = {}, signupNote }) {
   const [step, setStep] = useState('choice'); // 'choice' | 'login' | 'signup'
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -183,7 +183,7 @@ export default function AuthModal({ onAuth, collegeMapping = {} }) {
               👤 비회원으로 시작
             </button>
             <div style={{ textAlign: 'center', color: '#aaa', fontSize: '0.8rem' }}>
-              비회원은 시간표 이미지 다운로드만 가능합니다
+              비회원은 이미지로만 저장할 수 있습니다
             </div>
           </div>
         </div>
@@ -285,7 +285,7 @@ export default function AuthModal({ onAuth, collegeMapping = {} }) {
                 </select>
               )}
               <div style={{ textAlign: 'center', color: '#888', fontSize: '0.8rem', wordBreak: 'keep-all' }}>
-                가입하면 우리 학과 기본 수업으로 시간표를 바로 만들어 드려요
+                {signupNote}
               </div>
             </>
           )}

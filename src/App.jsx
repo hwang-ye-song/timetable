@@ -5,7 +5,7 @@ import { CalendarPlus, Moon, SlidersHorizontal, Sun } from 'lucide-react';
 import AuthModal, { ADMIN_USERNAMES } from './AuthModal';
 import { ReloadSheet, Sheet } from './Sheet';
 import { courseStatus, EVERYONE } from './utils/courseStatus';
-import { cyberToDrop, departmentsOf, isLimitedCyber, isRequiredCourse, MAX_CYBER_CREDITS, slotsOverlap } from './utils/basicTimetable';
+import { cyberToDrop, departmentsOf, isLimitedCyber, isRequiredCourse, MAX_CYBER_CREDITS, normalize, slotsOverlap } from './utils/basicTimetable';
 import { namesText, professorText, timeText } from './utils/courseText';
 import { readStore, writeStore } from './utils/storage';
 import './index.css';
@@ -85,6 +85,8 @@ const isSpecialCourse = (course) => {
   if (course.timeStr && course.timeStr.includes('토(')) return true;
   return false;
 };
+
+const SELECT_UNTIL = 22; // 시간대 고르기에서 보여 주는 마지막 시각. 저녁 수업은 거의 22시에 끝난다
 
 const COURSE_COLORS = [
   '#e29c5a', // 1
@@ -201,6 +203,10 @@ const COLLEGE_MAPPING = {
     "미디어학과"
   ]
 };
+
+// 검색할 때 이름을 느슨하게 견준다. 'icpbl'처럼 기호를 빼고 쳐도, '미분적분학'을 흔히 부르는 대로 '미적분학'이라고 쳐도 찾는다
+const looseName = (name) => normalize(name).replace(/미분적분/g, '미적분');
+
 // 이미 쓴 색을 피해 새 과목에 색을 정한다
 const assignColors = (current, added) => {
   const list = [...current];
@@ -356,6 +362,7 @@ function App() {
     setSelectedCourseType('전체');
     setSelectedArea('전체');
     setSelectedExactSlots([]);
+    setIsStrictMode(false);
   };
 
   const keepSaved = (list) => {
@@ -593,21 +600,25 @@ function App() {
   const days = ['전체', '월', '화', '수', '목', '금', '토', '일'];
   const times = ['전체', '오전(12시 이전)', '오후(12시~18시)', '야간(18시 이후)'];
 
+  // 교양선택·교직처럼 학과를 가리지 않는 과목은, 검색어·영역이나 그 이수구분으로 찾으면 단과대나 학과를 골라 두었어도 보여 준다
+  const isForEveryoneShown = searchTerm.trim() !== '' || selectedArea !== '전체'
+    || (selectedCourseType !== '전체' && !selectedCourseType.startsWith('전공'));
+
   // 단과대·학과·학년·이수구분 필터에 모두 맞는 줄. 같은 과목도 학과마다 학년과 이수구분이 다르다
-  const matchOffer = useCallback((course) => course.offers.find(offer => {
+  const matchOffer = useCallback((course, inAnyDepartment = false) => course.offers.find(offer => {
     const departments = departmentsOf(offer);
-    // 교양선택·교직처럼 학과를 가리지 않는 과목은, 그 이수구분을 골랐으면 단과대나 학과를 골라 두었어도 보여 준다
-    const isForEveryone = selectedCourseType !== '전체' && !selectedCourseType.startsWith('전공') && departments.includes(EVERYONE);
+    const isForEveryone = inAnyDepartment || (isForEveryoneShown && departments.includes(EVERYONE));
     if (selectedCollege !== '전체' && !isForEveryone && !departments.some(d => COLLEGE_MAPPING[selectedCollege]?.includes(d))) return false;
     if (selectedDept !== '전체' && !isForEveryone && !departments.includes(selectedDept)) return false;
     // '공통' 과목은 모든 학년이 들을 수 있어서 몇 학년을 골라도 보여 준다
     if (selectedGrade !== '전체' && ![selectedGrade, '공통'].includes(offer.grade)) return false;
     return selectedCourseType === '전체' || offer.type === selectedCourseType;
-  }), [selectedCollege, selectedDept, selectedGrade, selectedCourseType]);
+  }), [selectedCollege, selectedDept, selectedGrade, selectedCourseType, isForEveryoneShown]);
 
   const filteredCourses = useMemo(() => {
-    return allCourses.filter(course => {
-      if (!matchOffer(course)) return false;
+    const looseTerm = looseName(searchTerm);
+    const search = (inAnyDepartment) => allCourses.filter(course => {
+      if (!matchOffer(course, inAnyDepartment)) return false;
 
       // 학점 필터
       if (selectedCredit !== '전체') {
@@ -625,7 +636,9 @@ function App() {
         const courseName = (course.name || '').replace(/\s+/g, '').toLowerCase();
         const courseCode = (course.code || '').replace(/\s+/g, '').toLowerCase();
         const professor = (course.professor || '').replace(/\s+/g, '').toLowerCase();
-        if (!courseName.includes(term) && !courseCode.includes(term) && !professor.includes(term)) return false;
+        const isFound = courseName.includes(term) || courseCode.includes(term) || professor.includes(term)
+          || (looseTerm.length > 1 && looseName(course.name).includes(looseTerm));
+        if (!isFound) return false;
       }
 
       // 요일/시간 필터 (정밀 검색 모드)
@@ -660,6 +673,9 @@ function App() {
       }
       return true;
     });
+    // 회원은 자기 학과가 미리 골라져 있다. 이름으로 찾는 과목이 거기 없으면 다른 학과에서도 찾는다
+    const found = search(false);
+    return found.length === 0 && searchTerm.trim() !== '' ? search(true) : found;
   }, [allCourses, matchOffer, selectedCredit, selectedArea, searchTerm, selectedExactSlots, isStrictMode]);
 
   useEffect(() => {
@@ -690,6 +706,8 @@ function App() {
     return () => clearTimeout(timer);
   }, [myTimetable, filteredCourses, displayCount, sections]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const isFoundElsewhere = filteredCourses.length > 0 && !matchOffer(filteredCourses[0]);
+
   // 휴대폰에서 접혀 있는 필터 가운데 골라 둔 것의 수
   const detailFilterCount = [selectedCourseType !== '전체', selectedArea !== '전체', selectedExactSlots.length > 0].filter(Boolean).length;
 
@@ -708,10 +726,13 @@ function App() {
   const cyberCourses = myTimetable.filter(isLimitedCyber);
   const cyberCredits = cyberCourses.reduce((sum, course) => sum + Number(course.credits), 0);
 
-  // course를 담으려면 빼야 하는 과목: 시간이 겹치거나, 사이버 강의 한도를 넘게 하는 것
+  // 이미 담은 같은 과목의 다른 분반. 같은 과목은 한 학기에 한 분반만 들을 수 있다
+  const findSibling = (course) => myTimetable.find(c => c.code === course.code);
+
+  // course를 담으려면 빼야 하는 과목: 같은 과목의 다른 분반이거나, 시간이 겹치거나, 사이버 강의 한도를 넘게 하는 것
   const findConflicts = (course) => {
-    const extraCyber = cyberToDrop(course, myTimetable);
-    return myTimetable.filter(existing => extraCyber.includes(existing) || slotsOverlap(course.timeSlots, existing.timeSlots));
+    const extraCyber = cyberToDrop(course, myTimetable.filter(c => c.code !== course.code));
+    return myTimetable.filter(existing => existing.code === course.code || extraCyber.includes(existing) || slotsOverlap(course.timeSlots, existing.timeSlots));
   };
 
   // 시간표를 바꾸면서 목록의 '담은 인원'도 맞춘다. 저장된 시간표에 이미 있는 과목은 벌써 세어져 있다
@@ -729,8 +750,9 @@ function App() {
 
   const executeAddCourse = (course, isMobileOverwrite = false) => {
     const conflicts = findConflicts(course);
-    if (conflicts.length > 0 && !isMobileOverwrite) {
-      tell('시간이 겹쳐요', `‘${conflicts.map(c => c.name).join('’, ‘')}’ 시간과 겹쳐서 담지 않았어요.`);
+    const overlaps = conflicts.filter(c => c.code !== course.code);
+    if (overlaps.length > 0 && !isMobileOverwrite) {
+      tell('시간이 겹쳐요', `‘${overlaps.map(c => c.name).join('’, ‘')}’ 시간과 겹쳐서 담지 않았어요.`);
       return;
     }
     changeTimetable(assignColors(myTimetable.filter(c => !conflicts.includes(c)), [course]));
@@ -738,9 +760,10 @@ function App() {
   };
 
   const addCourse = async (course) => {
-    if (myTimetable.some(c => c.code === course.code)) return;
+    if (myTimetable.some(c => c.id === course.id)) return;
 
-    const extraCyber = cyberToDrop(course, myTimetable);
+    const sibling = findSibling(course);
+    const extraCyber = cyberToDrop(course, myTimetable.filter(c => c !== sibling));
     if (extraCyber.length > 0) {
       const text = `‘${namesText(extraCyber.map(c => c.name))}’ 빼고 ‘${course.name}’ 담을까요?`;
       const isSure = await ask({ title: `교양 사이버 강의는 ${MAX_CYBER_CREDITS}학점까지 들을 수 있어요`, text, yes: '바꿔 담기' });
@@ -751,11 +774,16 @@ function App() {
     const isOutsideGrid = !course.timeSlots || course.timeSlots.length === 0 || isSpecialCourse(course);
 
     if (isMobileView && !isOutsideGrid) {
+      setToast(''); // 방금 담았다는 안내가 남아 있으면 미리보기 창의 단추를 가린다
       setMobilePreviewCourse(course);
       setMobileTab('timetable');
-    } else if (!isMobileView || await ask({ title: `‘${course.name}’ 담을까요?`, text: `${timeText(course)} · 시간표 아래쪽에 따로 적혀요.`, yes: '담기' })) {
-      executeAddCourse(course);
+      return;
     }
+    const question = sibling
+      ? { title: `‘${course.name}’ 분반을 바꿀까요?`, text: `${timeText(sibling)} → ${timeText(course)}`, yes: '바꾸기' }
+      : isMobileView && { title: `‘${course.name}’ 담을까요?`, text: `${timeText(course)} · 시간표 아래쪽에 따로 적혀요.`, yes: '담기' };
+    const canAdd = findConflicts(course).every(c => c === sibling); // 다른 과목과 겹치면 묻지 않고 바로 알려 준다
+    if (!question || !canAdd || await ask(question)) executeAddCourse(course);
   };
 
   const closeBasicModal = useCallback(() => setShowBasicModal(false), []);
@@ -830,7 +858,7 @@ function App() {
 
   const handleDayHeaderClick = (day) => {
     const allDaySlots = [];
-    for (let idx = 0; idx < 11; idx++) { // 09:00 ~ 20:00
+    for (let idx = 0; idx < SELECT_UNTIL - 9; idx++) {
       const hourStr = (idx + 9).toString().padStart(2, '0');
       allDaySlots.push({ day, start: `${hourStr}:00`, end: `${hourStr}:30` });
       allDaySlots.push({ day, start: `${hourStr}:30`, end: `${(idx + 10).toString().padStart(2, '0')}:00` });
@@ -1167,7 +1195,7 @@ function App() {
     // 미리보기 블럭 렌더링
     const renderPreviewCourse = (previewCourse) => {
       if (!previewCourse) return;
-      if (myTimetable.some(c => c.code === previewCourse.code)) return;
+      if (myTimetable.some(c => c.id === previewCourse.id)) return;
       if (isSpecialCourse(previewCourse)) return;
 
       previewCourse.timeSlots?.forEach(slot => {
@@ -1213,7 +1241,7 @@ function App() {
     };
 
     if (hoveredCourse) renderPreviewCourse(hoveredCourse);
-    if (mobilePreviewCourse && (!hoveredCourse || mobilePreviewCourse.code !== hoveredCourse.code)) renderPreviewCourse(mobilePreviewCourse);
+    if (mobilePreviewCourse && mobilePreviewCourse.id !== hoveredCourse?.id) renderPreviewCourse(mobilePreviewCourse);
 
     return blocks;
   };
@@ -1226,6 +1254,11 @@ function App() {
     if (el && el.dataset && el.dataset.day) {
       handleEmptyCellMouseEnter(el.dataset.day, parseInt(el.dataset.timeidx), el.dataset.ishalf === 'true');
     }
+  };
+
+  // 칸을 톡 누르면 손가락 신호 뒤에 마우스 신호가 한 번 더 와서, 고르자마자 다시 풀린다
+  const handleGridTouchEnd = (e) => {
+    if (e.target.dataset.day) e.preventDefault();
   };
 
   const getTimetableDays = (isModal) => {
@@ -1250,7 +1283,7 @@ function App() {
 
     if (isTimeSelectMode) {
       earliestHour = 9;
-      latestHour = 20; // 정밀 선택 모드(모달)일 때만 항상 20시까지 노출
+      latestHour = SELECT_UNTIL;
     } else {
       const coursesToCheck = [...myTimetable];
       if (hoveredCourse) coursesToCheck.push(hoveredCourse);
@@ -1286,14 +1319,17 @@ function App() {
     }
 
     const activeDays = getTimetableDays(isTimeSelectMode);
+    // 휴대폰에서 시간대를 고를 때는 칸 위에서 스크롤이 안 되니, 작은 화면에도 마지막 줄까지 들어오게 칸을 더 낮춘다
+    const minRowHeight = !isMobileView ? '26px' : canSelect ? '13px' : '18px';
 
     return (
       <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, position: 'relative', borderRadius: 'var(--radius-md)', overflow: 'hidden', backgroundColor: '#ffffff' }}>
         <div
           className="timetable-grid"
           onTouchMove={canSelect ? handleGridTouchMove : undefined}
+          onTouchEnd={canSelect ? handleGridTouchEnd : undefined}
           style={{
-            gridTemplateRows: `${isMobileView ? '22px' : '40px'} repeat(${totalRows}, minmax(${isMobileView ? '18px' : '26px'}, 1fr))`,
+            gridTemplateRows: `${isMobileView ? '22px' : '40px'} repeat(${totalRows}, minmax(${minRowHeight}, 1fr))`,
             gridTemplateColumns: `${isMobileView ? '24px' : '50px'} repeat(${activeDays.length}, 1fr)`,
             paddingBottom: (isMobileView && mobilePreviewCourse) ? '220px' : '0'
           }}
@@ -1405,6 +1441,8 @@ function App() {
   );
 
   const previewConflicts = mobilePreviewCourse ? findConflicts(mobilePreviewCourse) : [];
+  const previewSibling = mobilePreviewCourse && findSibling(mobilePreviewCourse);
+  const previewOverlaps = previewConflicts.filter(c => c !== previewSibling);
   const detailStatus = detailCourse ? statusOf(detailCourse) : {};
   const myDepartment = authInfo?.user?.department;
   const isDetailRequired = detailCourse && isRequiredCourse(requiredCourses?.[myDepartment], detailCourse);
@@ -1679,10 +1717,10 @@ function App() {
               <section className="empty-guide is-inline">{loadFailedGuide}</section>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                <p style={{ color: 'var(--primary)', fontWeight: '600', fontSize: '0.85rem' }}>총 {filteredCourses.length}개 과목</p>
+                <p style={{ color: 'var(--primary)', fontWeight: '600', fontSize: '0.85rem' }}>총 {filteredCourses.length}개 과목{isFoundElsewhere && ' · 다른 학과에서 찾았어요'}</p>
                 {filteredCourses.slice(0, displayCount).map(course => {
-                  const offer = matchOffer(course);
-                  const isAdded = myTimetable.some(c => c.code === course.code);
+                  const offer = matchOffer(course, isFoundElsewhere);
+                  const isAdded = myTimetable.some(c => c.id === course.id);
                   const isPBL = /pbl/i.test(course.detail) || /pbl/i.test(course.name);
                   const isEng = /(영어전용|영어|원어)/.test(course.detail);
                   const seats = statusOf(course).seats || (course.capacityTotal > 0 && `${course.capacityTotal}명`);
@@ -1785,7 +1823,10 @@ function App() {
               <strong>{mobilePreviewCourse.name}</strong> {mobilePreviewCourse.professor && <span style={{ color: 'var(--text-muted)' }}>({professorText(mobilePreviewCourse.professor)})</span>}
               <span className="preview-info">{mobilePreviewCourse.credits}학점 · {mobilePreviewCourse.timeStr}</span>
               {previewConflicts.length > 0 && (
-                <p className="preview-conflict">‘{previewConflicts.map(c => c.name).join('’, ‘')}’ 시간과 겹쳐요. 바꿔 담으면 이 과목은 빠져요.</p>
+                <p className="preview-conflict">
+                  {previewSibling && `이미 담은 분반(${timeText(previewSibling)})과 바꿔요. `}
+                  {previewOverlaps.length > 0 && `‘${previewOverlaps.map(c => c.name).join('’, ‘')}’ 시간과 겹쳐요. 바꿔 담으면 이 과목은 빠져요.`}
+                </p>
               )}
             </div>
             <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.2rem' }}>

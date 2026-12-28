@@ -10,7 +10,7 @@ const toMinutes = (time) => {
   return h * 60 + m;
 };
 
-const normalize = (name) => (name || '').normalize('NFKC').toLowerCase().replace(/[^0-9a-z가-힣]/g, '');
+export const normalize = (name) => (name || '').normalize('NFKC').toLowerCase().replace(/[^0-9a-z가-힣]/g, '');
 
 export const departmentsOf = (course) => (course.department || '').split(',').map(d => d.trim());
 

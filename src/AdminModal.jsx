@@ -1,15 +1,12 @@
-import React, { useState, useEffect } from 'react';
-import { fetchAll, supabase } from './utils/supabaseClient';
+import React, { useState } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 
 const OPEN_DAY = '2026-07-18'; // 첫 기록이 있는 날
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 
-export default function AdminModal({ onClose }) {
-  const [stats, setStats] = useState({}); // 못 불러온 수는 null
-  const [chartData, setChartData] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false); // 하나라도 못 불러왔으면 0명으로 보이지 않게 알린다
-  const [loadCount, setLoadCount] = useState(0); // '다시 불러오기'를 누른 횟수
+// stats: DB가 한 시간마다 센 방문자(visits)와 가입자(members) 수. [[시각, 수], …]
+export default function AdminModal({ stats, onClose }) {
   const [period, setPeriod] = useState('specific'); // 'specific', 'range', 'week', 'month', 'all'
   const [showVisitors, setShowVisitors] = useState(true);
   const [showUsers, setShowUsers] = useState(true);
@@ -45,155 +42,43 @@ export default function AdminModal({ onClose }) {
   const [rangeStart, setRangeStart] = useState(getDateString(Date.now() - 6 * 24 * 60 * 60 * 1000));
   const [rangeEnd, setRangeEnd] = useState(getDateString());
 
-  useEffect(() => {
-    let stale = false; // 날짜를 빨리 바꿨을 때 늦게 도착한 옛 결과를 버린다
-    const fetchStats = async () => {
-      setLoading(true);
-      setFailed(false);
-      try {
-        const today = getKstMidnightUTC();
-        const yesterday = new Date(today.getTime() - 24 * 60 * 60 * 1000);
+  const today = getKstMidnightUTC().getTime();
+  const countVisits = (from, to = Infinity) => stats.visits.reduce((sum, [hour, count]) => {
+    const time = Date.parse(hour);
+    return time >= from && time < to ? sum + count : sum;
+  }, 0);
+  const totalUsers = stats.members.reduce((sum, [, count]) => sum + count, 0);
 
-        // 1. 상단 고정 통계 (항상 전체 데이터 기준으로 계산)
-        const [
-          totalVisitsRes, todayVisitsRes, yesterdayVisitsRes, totalUsersRes
-        ] = await Promise.all([
-          supabase.from('visits').select('*', { count: 'exact', head: true }),
-          supabase.from('visits').select('*', { count: 'exact', head: true }).gte('visited_at', today.toISOString()),
-          supabase.from('visits').select('*', { count: 'exact', head: true }).gte('visited_at', yesterday.toISOString()).lt('visited_at', today.toISOString()),
-          supabase.from('app_users').select('id', { count: 'exact', head: true })
-        ]);
+  // 날짜를 치는 중이거나 비워 두어도 기록이 있는 기간 안에서만 그리고, 거꾸로 골라도 되게 정렬한다
+  const todayString = getDateString();
+  const clampDay = (day) => (day < OPEN_DAY ? OPEN_DAY : day > todayString ? todayString : day);
+  const startOf = (day) => Date.parse(`${clampDay(day || todayString)}T00:00:00+09:00`);
 
-        if (stale) return;
-        setStats({ 
-          totalVisits: totalVisitsRes.count, 
-          todayVisits: todayVisitsRes.count, 
-          yesterdayVisits: yesterdayVisitsRes.count, 
-          totalUsers: totalUsersRes.count 
-        });
-        const isCountMissing = [totalVisitsRes, todayVisitsRes, yesterdayVisitsRes, totalUsersRes].some(res => res.count === null);
+  // 고른 기간: 시작, 끝(그 시각 전까지), 눈금 하나의 길이
+  let [from, to, step] = [startOf(OPEN_DAY), today + DAY, DAY]; // 전체 누적
+  if (period === 'specific') [from, to, step] = [startOf(selectedDate), startOf(selectedDate) + DAY, HOUR];
+  if (period === 'range') {
+    const [first, last] = [startOf(rangeStart), startOf(rangeEnd)].sort((a, b) => a - b);
+    [from, to] = [first, last + DAY];
+  }
+  if (period === 'week') from = today - 6 * DAY;
+  if (period === 'month') from = today - 29 * DAY;
 
-        // 2. 그래프용 데이터 패칭 (period에 따라 다름)
-        let vQuery = supabase.from('visits').select('visited_at').not('visited_at', 'is', null).order('visited_at').order('id');
-        let uQuery = supabase.from('app_users').select('created_at').not('created_at', 'is', null).order('created_at').order('id');
-
-        // 날짜를 치는 중이거나 비워 두어도 기록이 있는 기간 안에서만 그리고, 거꾸로 골라도 되게 정렬한다
-        const todayString = getDateString();
-        const clampDay = (day) => (day < OPEN_DAY ? OPEN_DAY : day > todayString ? todayString : day);
-        const [rangeFrom, rangeTo] = [clampDay(rangeStart), clampDay(rangeEnd || todayString)]
-          .sort()
-          .map(day => new Date(`${day}T00:00:00+09:00`));
-
-        if (period === 'specific') {
-          const targetDay = new Date(`${clampDay(selectedDate || todayString)}T00:00:00+09:00`);
-          const nextDay = new Date(targetDay.getTime() + 24 * 60 * 60 * 1000);
-
-          vQuery = vQuery.gte('visited_at', targetDay.toISOString()).lt('visited_at', nextDay.toISOString());
-          uQuery = uQuery.gte('created_at', targetDay.toISOString()).lt('created_at', nextDay.toISOString());
-        } else if (period === 'range') {
-          const nextDay = new Date(rangeTo.getTime() + 24 * 60 * 60 * 1000);
-          vQuery = vQuery.gte('visited_at', rangeFrom.toISOString()).lt('visited_at', nextDay.toISOString());
-          uQuery = uQuery.gte('created_at', rangeFrom.toISOString()).lt('created_at', nextDay.toISOString());
-        } else if (period === 'week') {
-          const weekAgo = new Date(today.getTime() - 6 * 24 * 60 * 60 * 1000);
-          vQuery = vQuery.gte('visited_at', weekAgo.toISOString());
-          uQuery = uQuery.gte('created_at', weekAgo.toISOString());
-        } else if (period === 'month') {
-          const monthAgo = new Date(today.getTime() - 29 * 24 * 60 * 60 * 1000);
-          vQuery = vQuery.gte('visited_at', monthAgo.toISOString());
-          uQuery = uQuery.gte('created_at', monthAgo.toISOString());
-        }
-
-        // 실패해도 다른 그래프는 그리도록 allSettled 사용
-        const [vRes, uRes] = await Promise.allSettled([fetchAll(() => vQuery), fetchAll(() => uQuery)]);
-        
-        const vData = vRes.status === 'fulfilled' ? vRes.value : [];
-        const uData = uRes.status === 'fulfilled' ? uRes.value : [];
-
-        // 3. 차트 데이터 가공
-        let finalChartData = [];
-
-        if (period === 'all') {
-          const allMap = new Map();
-          const processRow = (row, type, timeColumn) => {
-            const kst = getKstComponents(row[timeColumn]);
-            const sortKey = `${kst.year}-${String(kst.month+1).padStart(2,'0')}-${String(kst.date).padStart(2,'0')}`;
-            if (!allMap.has(sortKey)) allMap.set(sortKey, { sortKey, 방문자: 0, 가입자: 0 });
-            allMap.get(sortKey)[type]++;
-          };
-          vData.forEach(row => processRow(row, '방문자', 'visited_at'));
-          uData.forEach(row => processRow(row, '가입자', 'created_at'));
-
-          finalChartData = Array.from(allMap.values())
-            .sort((a, b) => a.sortKey.localeCompare(b.sortKey))
-            .map(item => ({
-              name: item.sortKey.slice(2).replace(/-/g, '/'),
-              방문자: item.방문자,
-              가입자: item.가입자
-            }));
-        } else {
-          const map = new Map();
-          const getDayLabel = (dateVal) => getDateString(dateVal).slice(2).replace(/-/g, '/');
-          if (period === 'specific') {
-            for(let i=0; i<24; i++) {
-              const key = `${String(i).padStart(2, '0')}시`;
-              map.set(key, { name: key, 방문자: 0, 가입자: 0 });
-            }
-          } else if (period === 'range') {
-            for (let time = rangeFrom.getTime(); time <= rangeTo.getTime(); time += 24 * 60 * 60 * 1000) {
-              const key = getDayLabel(time);
-              map.set(key, { name: key, 방문자: 0, 가입자: 0 });
-            }
-          } else if (period === 'week') {
-            for(let i=6; i>=0; i--) {
-              const d = new Date(today.getTime() - i * 24 * 60 * 60 * 1000);
-              const kst = getKstComponents(d);
-              const key = `${kst.month + 1}/${kst.date}`;
-              map.set(key, { name: key, 방문자: 0, 가입자: 0 });
-            }
-          } else if (period === 'month') {
-            for(let i=29; i>=0; i--) {
-              const d = new Date(today.getTime() - i * 24 * 60 * 60 * 1000);
-              const kst = getKstComponents(d);
-              const key = `${kst.month + 1}/${kst.date}`;
-              map.set(key, { name: key, 방문자: 0, 가입자: 0 });
-            }
-          }
-
-          const formatKey = (isoString) => {
-            if (!isoString) return '';
-            const kst = getKstComponents(isoString);
-            if (period === 'specific') return `${String(kst.hours).padStart(2, '0')}시`;
-            if (period === 'range') return getDayLabel(isoString);
-            if (period === 'week' || period === 'month') return `${kst.month + 1}/${kst.date}`;
-            return '';
-          };
-
-          vData.forEach(row => {
-            const key = formatKey(row.visited_at);
-            if (map.has(key)) map.get(key).방문자++;
-          });
-          uData.forEach(row => {
-            const key = formatKey(row.created_at);
-            if (map.has(key)) map.get(key).가입자++;
-          });
-
-          finalChartData = Array.from(map.values());
-        }
-
-        if (stale) return;
-        setChartData(finalChartData);
-        setFailed(isCountMissing || vRes.status === 'rejected' || uRes.status === 'rejected');
-      } catch (err) {
-        console.error("Admin dashboard error", err);
-        if (!stale) setFailed(true);
-      } finally {
-        if (!stale) setLoading(false);
-      }
-    };
-    fetchStats();
-    return () => { stale = true; };
-  }, [period, selectedDate, rangeStart, rangeEnd, loadCount]);
+  const labelOf = (time) => {
+    const kst = getKstComponents(time);
+    if (period === 'specific') return `${String(kst.hours).padStart(2, '0')}시`;
+    if (period === 'week' || period === 'month') return `${kst.month + 1}/${kst.date}`;
+    return getDateString(time).slice(2).replace(/-/g, '/');
+  };
+  const points = new Map();
+  for (let time = from; time < to; time += step) points.set(labelOf(time), { name: labelOf(time), 방문자: 0, 가입자: 0 });
+  for (const [kind, rows] of [['방문자', stats.visits], ['가입자', stats.members]]) {
+    for (const [hour, count] of rows) {
+      const time = Date.parse(hour);
+      if (time >= from && time < to) points.get(labelOf(time))[kind] += count;
+    }
+  }
+  const chartData = [...points.values()].filter(point => period !== 'all' || point.방문자 + point.가입자 > 0);
 
   const dateInputStyle = { padding: '0.35rem 0.5rem', borderRadius: '4px', border: '1px solid #d1d8e0', fontSize: '0.85rem', outline: 'none', cursor: 'pointer', fontFamily: 'inherit' };
 
@@ -206,33 +91,26 @@ export default function AdminModal({ onClose }) {
           통계 대시보드
         </h2>
 
-        {failed && (
-          <p className="bt-warning" style={{ margin: 0 }}>
-            일부 통계를 불러오지 못했어요. 그래프가 실제보다 적게 보일 수 있어요.{' '}
-            <button onClick={() => setLoadCount(n => n + 1)} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontWeight: 'bold', textDecoration: 'underline' }}>다시 불러오기</button>
-          </p>
-        )}
-
         {/* 상단 통계 수치 (티스토리 UI 스타일) */}
         <div style={{ display: 'flex', backgroundColor: 'white', border: '1px solid #e2e5e8', borderRadius: '6px', padding: '1.5rem', alignItems: 'center', overflowX: 'auto', marginTop: '0.5rem' }}>
           <div style={{ flex: 1, padding: '0 1rem', minWidth: '90px' }}>
             <div style={{ fontSize: '0.8rem', color: '#777', marginBottom: '0.8rem' }}>오늘 방문자</div>
-            <div style={{ fontSize: '1.8rem', fontWeight: '500', color: '#222' }}>{stats.todayVisits?.toLocaleString() ?? '-'}</div>
+            <div style={{ fontSize: '1.8rem', fontWeight: '500', color: '#222' }}>{countVisits(today).toLocaleString()}</div>
           </div>
           <div style={{ width: '1px', height: '50px', backgroundColor: '#e2e5e8' }}></div>
           <div style={{ flex: 1, padding: '0 1rem', minWidth: '90px' }}>
             <div style={{ fontSize: '0.8rem', color: '#777', marginBottom: '0.8rem' }}>어제 방문자</div>
-            <div style={{ fontSize: '1.8rem', fontWeight: '500', color: '#222' }}>{stats.yesterdayVisits?.toLocaleString() ?? '-'}</div>
+            <div style={{ fontSize: '1.8rem', fontWeight: '500', color: '#222' }}>{countVisits(today - DAY, today).toLocaleString()}</div>
           </div>
           <div style={{ width: '1px', height: '50px', backgroundColor: '#e2e5e8' }}></div>
           <div style={{ flex: 1, padding: '0 1rem', minWidth: '90px' }}>
             <div style={{ fontSize: '0.8rem', color: '#777', marginBottom: '0.8rem' }}>누적 방문자</div>
-            <div style={{ fontSize: '1.8rem', fontWeight: '500', color: '#222' }}>{stats.totalVisits?.toLocaleString() ?? '-'}</div>
+            <div style={{ fontSize: '1.8rem', fontWeight: '500', color: '#222' }}>{countVisits(-Infinity).toLocaleString()}</div>
           </div>
           <div style={{ width: '1px', height: '50px', backgroundColor: '#e2e5e8' }}></div>
           <div style={{ flex: 1, padding: '0 1rem', minWidth: '90px' }}>
             <div style={{ fontSize: '0.8rem', color: '#777', marginBottom: '0.8rem' }}>가입 유저</div>
-            <div style={{ fontSize: '1.8rem', fontWeight: '500', color: '#222' }}>{stats.totalUsers?.toLocaleString() ?? '-'}</div>
+            <div style={{ fontSize: '1.8rem', fontWeight: '500', color: '#222' }}>{totalUsers.toLocaleString()}</div>
           </div>
         </div>
 
@@ -282,36 +160,30 @@ export default function AdminModal({ onClose }) {
             </div>
           </div>
           
-          {loading ? (
-            <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#888', fontWeight: 'bold' }}>
-              그래프 데이터를 불러오는 중입니다...
-            </div>
-          ) : (
-            <div style={{ width: '100%', height: '250px' }}>
-              <ResponsiveContainer width="100%" height={250}>
-                <LineChart data={chartData} margin={{ top: 10, right: showUsers ? -20 : 10, left: showVisitors ? -20 : 10, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f0" />
-                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#888' }} dy={10} />
-                  
-                  {showVisitors && (
-                    <YAxis yAxisId="left" orientation="left" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#888' }} allowDecimals={false} />
-                  )}
-                  {showUsers && (
-                    <YAxis yAxisId="right" orientation="right" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#888' }} allowDecimals={false} />
-                  )}
+          <div style={{ width: '100%', height: '250px' }}>
+            <ResponsiveContainer width="100%" height={250}>
+              <LineChart data={chartData} margin={{ top: 10, right: showUsers ? -20 : 10, left: showVisitors ? -20 : 10, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f0" />
+                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#888' }} dy={10} />
+                
+                {showVisitors && (
+                  <YAxis yAxisId="left" orientation="left" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#888' }} allowDecimals={false} />
+                )}
+                {showUsers && (
+                  <YAxis yAxisId="right" orientation="right" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#888' }} allowDecimals={false} />
+                )}
 
-                  <Tooltip 
-                    contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}
-                    itemStyle={{ fontWeight: 'bold' }}
-                  />
-                  <Legend verticalAlign="top" height={36} iconType="circle" wrapperStyle={{ fontSize: '12px' }} />
-                  
-                  {showVisitors && <Line yAxisId="left" type="monotone" name="방문자 수" dataKey="방문자" stroke="#ff6b6b" strokeWidth={3} dot={{ r: 3, strokeWidth: 2 }} activeDot={{ r: 5 }} />}
-                  {showUsers && <Line yAxisId="right" type="monotone" name="가입자 수" dataKey="가입자" stroke="#339af0" strokeWidth={3} dot={{ r: 3, strokeWidth: 2 }} activeDot={{ r: 5 }} />}
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          )}
+                <Tooltip 
+                  contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}
+                  itemStyle={{ fontWeight: 'bold' }}
+                />
+                <Legend verticalAlign="top" height={36} iconType="circle" wrapperStyle={{ fontSize: '12px' }} />
+                
+                {showVisitors && <Line yAxisId="left" type="monotone" name="방문자 수" dataKey="방문자" stroke="#ff6b6b" strokeWidth={3} dot={{ r: 3, strokeWidth: 2 }} activeDot={{ r: 5 }} />}
+                {showUsers && <Line yAxisId="right" type="monotone" name="가입자 수" dataKey="가입자" stroke="#339af0" strokeWidth={3} dot={{ r: 3, strokeWidth: 2 }} activeDot={{ r: 5 }} />}
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
         </div>
 
       </div>

@@ -60,7 +60,8 @@ export default function AuthModal({ onAuth, collegeMapping = {}, signupNote }) {
       writeStore('app_user', JSON.stringify(user));
       onAuth({ type: 'member', user });
     } catch (err) {
-      setError('오류가 발생했습니다. 다시 시도해주세요.');
+      // PT429는 관리자 비밀번호를 여러 번 틀려 DB가 잠깐 막은 것. 까닭도 DB가 적어 준다
+      setError(err.code === 'PT429' ? err.message : '오류가 발생했습니다. 다시 시도해주세요.');
     } finally {
       setLoading(false);
     }
@@ -88,13 +89,15 @@ export default function AuthModal({ onAuth, collegeMapping = {}, signupNote }) {
         return;
       }
       const member = { username: username.trim(), college, department, grade: Number(grade), double_major: hasDouble ? doubleMajor : null };
-      const { data, error: dbErr } = await supabase.from('app_users').insert([member]).select('id').single();
+      const { data: id, error: dbErr } = await supabase.rpc('member_signup', {
+        p_username: member.username, p_college: college, p_department: department, p_grade: member.grade, p_double_major: member.double_major,
+      });
 
       if (dbErr) {
         setError(dbErr.code === '23505' ? TAKEN : '회원가입 실패: ' + dbErr.message);
         return;
       }
-      const user = { id: data.id, ...member };
+      const user = { id, ...member };
       writeStore('app_user', JSON.stringify(user));
       onAuth({ type: 'member', user, isNew: true });
     } catch (err) {
@@ -206,6 +209,7 @@ export default function AuthModal({ onAuth, collegeMapping = {}, signupNote }) {
             style={inputStyle}
             type="text"
             placeholder="아이디"
+            maxLength={30}
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}

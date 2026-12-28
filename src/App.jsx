@@ -232,14 +232,12 @@ const readDraft = () => {
 // 여러 학과에 겹쳐 적힌 과목은 한 줄로 합친다. 시간표에는 그중 어느 번호로 저장돼 있어도 같은 과목이다
 const isSavedIn = (course, courseIds) => course.ids.some(id => courseIds?.includes(id));
 
+// 회원·시간표 표는 밖에서 읽을 수 없어서 DB 함수로만 주고받는다. 읽기만 할 때는 get으로 불러야 인터넷이 잠깐 끊겨도 저절로 다시 시도한다
+const readOnly = { get: true };
+
 // 회원이 저장한 시간표 목록. 못 불러오면 null
 const fetchSaved = async (userId) => {
-  const { data } = await supabase
-    .from('timetables')
-    .select('id, name, course_ids, created_at')
-    .eq('app_user_id', userId)
-    .eq('term', SEMESTER.term)
-    .order('created_at', { ascending: false });
+  const { data } = await supabase.rpc('saved_timetables', { p_member_id: userId, p_term: SEMESTER.term }, readOnly);
   return data;
 };
 
@@ -277,7 +275,7 @@ function App() {
   const [afterLogin, setAfterLogin] = useState(''); // 로그인한 다음 이어서 할 일: 'save' | 'open'
   const [showSavedList, setShowSavedList] = useState(false);
   const [authInfo, setAuthInfo] = useState(null); // null = 선택 전, { type: 'guest'|'member', user } 
-  const [showAdminModal, setShowAdminModal] = useState(false);
+  const [adminStats, setAdminStats] = useState(null); // 관리자 통계 창에 보여 줄 자료. 창을 닫으면 버린다
   const [showBasicModal, setShowBasicModal] = useState(false);
   const [newMember, setNewMember] = useState(null); // 방금 가입한 회원. 과목을 다 불러오면 기본 시간표를 바로 만든다
   const [basicStart, setBasicStart] = useState(null); // 가입 정보로 자동으로 만들 때의 단과대·학과·학년
@@ -404,7 +402,7 @@ function App() {
         setLoadFailed(false);
         const timetableId = new URLSearchParams(window.location.search).get('id');
         const { data: linked, error: linkError } = timetableId
-          ? await supabase.from('timetables').select('course_ids, name, term').eq('id', timetableId).maybeSingle()
+          ? await supabase.rpc('shared_timetable', { p_id: timetableId }, readOnly).maybeSingle()
           : {};
         // 22P02는 주소의 번호가 엉터리라는 뜻이라, 지워진 시간표처럼 '없는 시간표'로 본다
         if (linkError && linkError.code !== '22P02') throw linkError;
@@ -414,21 +412,12 @@ function App() {
           return;
         }
 
-        const [rows, allTimetables] = await Promise.all([
+        const [rows, { data: picked }] = await Promise.all([
           fetchAll(() => supabase.from(SEMESTER.table).select('*').order('id'), 5),
-          // 담은 인원은 못 세도 과목은 볼 수 있다
-          fetchAll(() => supabase.from('timetables').select('app_user_id, course_ids').eq('term', SEMESTER.term).order('id')).catch(() => []),
+          // 과목 번호마다 담은 사람 수. 못 세도 과목은 볼 수 있다
+          supabase.rpc('picked_counts', { p_term: SEMESTER.term }, readOnly),
         ]);
         if (rows.length === 0) throw new Error('과목이 하나도 없음');
-
-        const pickupMap = {};
-        allTimetables.forEach(t => {
-          if (!t.app_user_id || !t.course_ids) return;
-          t.course_ids.forEach(cid => {
-            if (!pickupMap[cid]) pickupMap[cid] = new Set();
-            pickupMap[cid].add(t.app_user_id);
-          });
-        });
 
         const allData = rows.map(c => {
           if (c.id === 4141) { // 2026년 2학기 자연어처리. 수강편람에는 집중수업으로만 적혀 있다
@@ -503,7 +492,7 @@ function App() {
           }
         }
         for (const course of uniqueProcessed) {
-          course.pickupCount = new Set(course.ids.flatMap(id => [...(pickupMap[id] || [])])).size;
+          course.pickupCount = course.ids.reduce((sum, id) => sum + (picked?.[id] || 0), 0);
         }
 
         setAllCourses(uniqueProcessed);
@@ -983,9 +972,7 @@ function App() {
       for (let n = 2; names.has(name); n++) name = `${timetableName.replace(/ \d+$/, '')} ${n}`;
 
       const { data, error } = await supabase
-        .from('timetables')
-        .insert([{ course_ids: myTimetable.map(c => String(c.id)), app_user_id: authInfo.user.id, name, term: SEMESTER.term }])
-        .select()
+        .rpc('save_timetable', { p_member_id: authInfo.user.id, p_name: name, p_course_ids: myTimetable.map(c => String(c.id)), p_term: SEMESTER.term })
         .single();
 
       if (error) throw error;
@@ -1024,6 +1011,19 @@ function App() {
     else if (await ask({ title: '다시 로그인해 주세요', text: '이 시간표의 주인인지 확인하지 못했어요. 지금 화면의 시간표는 그대로 남아 있어요.', yes: '로그인하기' })) signOut();
   };
 
+  // PT429는 관리자 비밀번호를 여러 번 틀려 DB가 잠깐 막은 것. 까닭도 DB가 적어 준다
+  const whyFailed = (error) => error.code === 'PT429' ? error.message : '인터넷 연결을 확인하고 다시 눌러 주세요.';
+
+  // 통계는 DB가 관리자 비밀번호를 확인한 뒤에만 준다
+  const openAdmin = async () => {
+    const owner = await ownerParams();
+    if (!owner) return;
+    const { data, error } = await supabase.rpc('admin_stats', owner);
+    if (data) setAdminStats(data);
+    else if (error) tell('통계를 불러오지 못했어요', whyFailed(error));
+    else tellNotOwner();
+  };
+
   const overwriteSaved = async () => {
     setShowSaveChoice(false);
     const owner = await ownerParams();
@@ -1037,7 +1037,7 @@ function App() {
       setSavedTimetables(prev => prev.map(t => t.id === currentId ? { ...t, name: timetableName, course_ids: courseIds } : t));
       setToast(`‘${timetableName}’에 덮어썼어요`);
     } else if (error) {
-      tell('저장하지 못했어요', '담은 과목은 그대로 있어요. 인터넷 연결을 확인하고 다시 눌러 주세요.');
+      tell('저장하지 못했어요', `담은 과목은 그대로 있어요. ${whyFailed(error)}`);
     } else if (!gone) {
       tellNotOwner();
     } else if (await ask({ title: '다른 기기에서 지운 시간표예요', text: '덮어쓸 시간표가 없어요. 지금 화면의 시간표를 새로 저장할까요?', yes: '새로 저장' })) {
@@ -1092,7 +1092,7 @@ function App() {
     const owner = await ownerParams();
     if (!owner) return;
     const { data: deleted, error } = await supabase.rpc('delete_timetable', { p_id: tbl.id, ...owner });
-    if (error) tell('지우지 못했어요', '인터넷 연결을 확인하고 다시 눌러 주세요.');
+    if (error) tell('지우지 못했어요', whyFailed(error));
     else if (deleted) setSavedTimetables(prev => prev.filter(t => t.id !== tbl.id));
     else if (!(await isGone(tbl.id))) tellNotOwner();
   };
@@ -1543,7 +1543,7 @@ function App() {
                     {isAdmin && (
                       <button 
                         className="auth-action-btn"
-                        onClick={() => setShowAdminModal(true)}
+                        onClick={openAdmin}
                         style={{ padding: '0.35rem 0.5rem', fontSize: '0.7rem', backgroundColor: 'var(--primary)', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 'bold', color: 'white', flexShrink: 0 }}
                       >
                         👑 관리자
@@ -1917,7 +1917,7 @@ function App() {
             </div>
           </div>
         )}
-        {showAdminModal && <Suspense fallback={null}><AdminModal onClose={() => setShowAdminModal(false)} /></Suspense>}
+        {adminStats && <Suspense fallback={null}><AdminModal stats={adminStats} onClose={() => setAdminStats(null)} /></Suspense>}
       </div>
       {detailCourse && (
         <Sheet title={detailCourse.name} subtitle={`${detailOffer.type}${isDetailRequired ? ' · 졸업필수' : ''}`} onClose={() => setDetailCourse(null)}>
